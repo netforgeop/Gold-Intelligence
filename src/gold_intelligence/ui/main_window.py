@@ -38,6 +38,7 @@ class TradingDashboard(QMainWindow):
         self.repository = repository or SQLiteCandleRepository(settings.database_path)
         self.provider = provider or MT5Provider(settings.mt5_terminal_path)
         self.current_timeframe = Timeframe.M1
+        self.feed_state = MarketState.DISCONNECTED.value
         self._build_ui()
         self._setup_worker()
 
@@ -74,7 +75,7 @@ class TradingDashboard(QMainWindow):
             b.clicked.connect(lambda checked=False, value=tf.value: self._choose_timeframe(value))
             controls.addWidget(b); self.tf_buttons[tf] = b
         controls.addStretch()
-        self.chart_status = QLabel("Waiting for MT5"); self.chart_status.setObjectName("muted"); controls.addWidget(self.chart_status)
+        self.chart_status = QLabel("MT5 HISTORY · DISCONNECTED · M1"); self.chart_status.setObjectName("muted"); controls.addWidget(self.chart_status)
         chart_layout.addLayout(controls)
         self.chart = QWebEngineView(); self.chart.setObjectName("chartView"); self.chart.setMinimumHeight(360)
         self._chart_loaded = False
@@ -151,6 +152,7 @@ class TradingDashboard(QMainWindow):
         self.current_timeframe = tf
         self.timeframe_detail.setText(tf.value)
         for key, button in self.tf_buttons.items(): button.setChecked(key is tf)
+        self._update_chart_status()
         self._invoke_worker_timeframe(value)
 
     def _invoke_worker_timeframe(self, value: str) -> None:
@@ -165,11 +167,11 @@ class TradingDashboard(QMainWindow):
         self._run_chart_js(f"window.setCandles({payload},{json.dumps(state)})")
         last = candles[-1]
         self.candle_detail.setText(f"O {last.open:.2f}   H {last.high:.2f}\nL {last.low:.2f}   C {last.close:.2f}")
-        self.chart_status.setText(f"{source_state} · {self.current_timeframe.value}")
+        self._update_chart_status()
 
     def _on_candle_update(self, candle: Candle, state: str) -> None:
         self._run_chart_js(f"window.updateCandle({json.dumps(self._serialize_candle(candle))},{json.dumps(state)})")
-        self.candle_detail.setText(f"O {candle.open:.2f}   H {candle.high:.2f}\\nL {candle.low:.2f}   C {candle.close:.2f}")
+        self.candle_detail.setText(f"O {candle.open:.2f}   H {candle.high:.2f}\nL {candle.low:.2f}   C {candle.close:.2f}")
 
     def _on_tick(self, tick: Tick, state: str) -> None:
         self.bid_label.value_label.setText(f"{tick.bid:.2f}")
@@ -178,7 +180,14 @@ class TradingDashboard(QMainWindow):
         self.tick_time.setText(tick.source_timestamp.strftime("%Y-%m-%d %H:%M:%S"))
         self.session_label.setText("Market open · receiving fresh broker ticks" if state == MarketState.LIVE.value else "Market closed or feed delayed · showing broker history")
 
+    def _update_chart_status(self) -> None:
+        context = "MT5 HISTORY + LIVE BAR" if self.feed_state == MarketState.LIVE.value else "MT5 HISTORY"
+        self.chart_status.setText(f"{context} · {self.feed_state} · {self.current_timeframe.value}")
+
     def _on_status(self, state: str, detail: str) -> None:
+        if state in {market_state.value for market_state in MarketState}:
+            self.feed_state = state
+        self._update_chart_status()
         self.market_state.setText(state)
         self.status_text.setText(f"●  {state}  ·  {detail}")
         self.bridge.statusChanged.emit(state + " · " + detail)
