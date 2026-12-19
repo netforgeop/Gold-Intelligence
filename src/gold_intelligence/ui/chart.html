@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body,#chart{height:100%;width:100%;margin:0;background:#0b1118;color:#8c9aaa;font-family:Arial,sans-serif;overflow:hidden}
+#chart{min-height:280px}.watermark{position:absolute;left:16px;top:12px;color:#64748b;font-size:12px;pointer-events:none;z-index:2}.attribution{position:absolute;right:12px;bottom:8px;z-index:3;color:#64748b;font-size:10px;background:#0b1118cc;padding:3px 6px;border-radius:4px}.attribution a{color:#94a3b8;text-decoration:none}
+</style>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="assets/lightweight-charts.standalone.production.js"></script></head>
+<body><div class="watermark" id="chartState">Waiting for broker history</div><div id="chart"></div><div class="attribution">Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></div>
+<script>
+let chart, series, bridge;
+function init(){
+ chart=LightweightCharts.createChart(document.getElementById('chart'),{layout:{background:{color:'#0b1118'},textColor:'#a7b2c0'},grid:{vertLines:{color:'#17212c'},horzLines:{color:'#17212c'}},rightPriceScale:{borderColor:'#263342'},timeScale:{borderColor:'#263342',timeVisible:true,secondsVisible:false},crosshair:{mode:LightweightCharts.CrosshairMode.Normal},handleScroll:true,handleScale:true});
+ series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#21c58b',downColor:'#ff5c6c',borderUpColor:'#21c58b',borderDownColor:'#ff5c6c',wickUpColor:'#21c58b',wickDownColor:'#ff5c6c'});
+ new QWebChannel(qt.webChannelTransport,function(channel){bridge=channel.objects.marketBridge;bridge.timeframeRequested.connect(function(tf){document.getElementById('chartState').textContent='Loading '+tf+' broker history…';});bridge.statusChanged.connect(function(text){document.getElementById('chartState').textContent=text;});});window.requestTimeframeFromChart=function(tf){if(bridge)bridge.requestTimeframe(tf);};
+ new ResizeObserver(entries=>{const r=entries[0].contentRect;chart.applyOptions({width:r.width,height:r.height});}).observe(document.getElementById('chart'));
+}
+function toSeconds(iso){return Math.floor(new Date(iso).getTime()/1000)}
+window.setCandles=function(rows,state){if(!series)return;const clean=rows.map(x=>({time:toSeconds(x.timestamp),open:x.open,high:x.high,low:x.low,close:x.close})).sort((a,b)=>a.time-b.time);let unique=[];for(const row of clean){if(unique.length&&unique[unique.length-1].time===row.time)unique[unique.length-1]=row;else unique.push(row);}series.setData(unique);document.getElementById('chartState').textContent=(state==='HISTORICAL'?'HISTORICAL · BROKER DATA':state+' · BROKER DATA');}
+window.updateCandle=function(row,state){if(!series)return;series.update({time:toSeconds(row.timestamp),open:row.open,high:row.high,low:row.low,close:row.close});document.getElementById('chartState').textContent=state==='LIVE'?'LIVE · MT5 TICK / BROKER BAR':state+' · BROKER DATA';}
+window.setChartState=function(text){document.getElementById('chartState').textContent=text;}
+window.addEventListener('DOMContentLoaded',init);
+</script></body></html>
