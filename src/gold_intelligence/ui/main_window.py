@@ -459,11 +459,23 @@ class TradingDashboard(QMainWindow):
             return f"{timeframe.value} · unavailable\n{note}"
         backtest = snapshot.backtest
         metrics = backtest.overall
+        total_commission = (backtest.transaction_cost_per_unit_per_side
+                            + backtest.commission_per_unit_per_side)
+        risk_amount = backtest.account_equity * backtest.risk_per_trade_fraction
+        avg_risk = (f"{metrics.average_planned_risk_per_unit:.3f}"
+                    if metrics.average_planned_risk_per_unit is not None else "not calculated")
+        avg_position = (f"{metrics.average_position_units:.3f}"
+                        if metrics.average_position_units is not None else "not calculated")
+        avg_r = (f"{metrics.average_r_multiple:+.2f}R"
+                 if metrics.average_r_multiple is not None else "not calculated")
         lines = [
             f"{timeframe.value} · hypothetical walk-forward · OOS from "
             f"{backtest.out_of_sample_start.strftime('%Y-%m-%d %H:%M UTC')}",
             f"Assumptions: fixed spread {backtest.spread_price_units:g} price units (latest broker tick), "
-            f"transaction cost {backtest.transaction_cost_per_unit_per_side:g}/side, rules fixed, no optimization.",
+            f"commission {total_commission:g}/side, slippage {backtest.slippage_price_units:g} price units/fill, rules fixed, no optimization.",
+            f"Hypothetical risk sizing: equity {backtest.account_equity:g} · risk "
+            f"{backtest.risk_per_trade_fraction * 100:.2f}% = {risk_amount:.2f} account units/trade · "
+            f"avg planned risk {avg_risk} price units · avg position {avg_position} units",
             f"Signals evaluated: {backtest.signals_evaluated} · skipped: {backtest.skipped_signals} · "
             f"sample size: {metrics.total_trades} hypothetical trades",
             f"Wins {metrics.wins} · Losses {metrics.losses} · Breakeven {metrics.breakeven}",
@@ -475,19 +487,48 @@ class TradingDashboard(QMainWindow):
             f"Max drawdown: {metrics.maximum_drawdown_price_units:.3f} price units",
             f"Profit factor: {metrics.profit_factor:.2f}" if metrics.profit_factor is not None
             else "Profit factor: not calculated",
-            f"Net P&L: {metrics.net_pnl_price_units:+.3f} price units · "
-            f"max consecutive losses: {metrics.maximum_consecutive_losses}",
+            f"Average R multiple: {avg_r}",
             f"Average planned R:R: {metrics.average_planned_risk_reward:.2f}"
             if metrics.average_planned_risk_reward is not None
             else "Average planned R:R: not calculated",
+            f"Gross P&L: {metrics.gross_pnl_price_units:+.3f} price units · commission "
+            f"{metrics.total_commission_price_units:.3f} · spread cost {metrics.total_spread_cost_price_units:.3f} · "
+            f"slippage cost {metrics.total_slippage_cost_price_units:.3f} (per simulated unit)",
+            f"Net P&L: {metrics.net_pnl_price_units:+.3f} price units after commission · "
+            f"hypothetical net account P&L {metrics.net_pnl_account:+.2f} · max consecutive losses: {metrics.maximum_consecutive_losses}",
         ]
+        for tf, tf_metrics in backtest.by_timeframe:
+            if tf_metrics.total_trades:
+                tf_win = f"{tf_metrics.win_rate * 100:.1f}%" if tf_metrics.win_rate is not None else "n/a"
+                tf_r = f"{tf_metrics.average_r_multiple:+.2f}R" if tf_metrics.average_r_multiple is not None else "n/a"
+                tf_factor = (f"{tf_metrics.profit_factor:.2f}" if tf_metrics.profit_factor is not None
+                             else "not calculated")
+                lines.append(
+                    f"By timeframe {tf.value}: trades {tf_metrics.total_trades} · win rate {tf_win} · "
+                    f"expectancy {tf_metrics.expectancy_price_units:+.3f} · profit factor {tf_factor} · avg R {tf_r}"
+                )
+        if backtest.by_regime:
+            for regime, regime_metrics in backtest.by_regime:
+                win_rate = (f"{regime_metrics.win_rate * 100:.1f}%"
+                            if regime_metrics.win_rate is not None else "n/a")
+                expectancy = regime_metrics.expectancy_price_units
+                r_text = (f"{regime_metrics.average_r_multiple:+.2f}R"
+                          if regime_metrics.average_r_multiple is not None else "n/a")
+                lines.append(
+                    f"By regime {regime}: trades {regime_metrics.total_trades} · win rate {win_rate} · "
+                    f"expectancy {expectancy:+.3f} price units · avg R {r_text}"
+                )
+        elif not backtest.trades:
+            lines.append("By regime: no completed hypothetical trades.")
         if backtest.trades:
             lines.append("Recent hypothetical trades:")
             for trade in backtest.trades[-5:]:
+                r_value = f" · {trade.r_multiple:+.2f}R" if trade.r_multiple is not None else ""
                 lines.append(
-                    f"{trade.scenario.value} {trade.timeframe.value} · entry {trade.entry_price:.2f} "
+                    f"{trade.scenario.value} {trade.timeframe.value} [{trade.regime}] · entry {trade.entry_price:.2f} "
                     f"@ {trade.entry_timestamp.strftime('%m-%d %H:%M')} UTC → exit {trade.exit_price:.2f} "
-                    f"· {trade.outcome.value} · {trade.net_pnl_price_units:+.2f} price units · {trade.exit_reason}"
+                    f"· {trade.outcome.value} · gross {trade.gross_pnl_price_units:+.2f} · net {trade.net_pnl_price_units:+.2f} "
+                    f"price units{r_value} · {trade.exit_reason}"
                 )
         else:
             lines.append("No hypothetical trades completed in the evaluation window.")

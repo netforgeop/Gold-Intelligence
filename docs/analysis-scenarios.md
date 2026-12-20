@@ -19,3 +19,5 @@ A range watchlist is emitted only when the combined state is NEUTRAL and the dec
 ## Limits
 
 Scenarios are rule-based descriptions, not guaranteed predictions or calibrated probabilities. A trigger can occur without a complete stop/target set; in that case the missing references and absent risk/reward are explicit. Conflicting timeframes may still produce conditional watchlists, never a triggered combined directional scenario. All evidence is traceable to Stage E evidence ids and source timeframe/candle/level/zone timestamps.
+
+Subsequent scenario outcomes (target first, invalidation first, unresolved, not entered, unavailable, insufficient references, range not evaluated), time-to-resolution and overlap flags are tracked separately by `analysis/scenario_quality.py`; see [validation and scenario quality](analysis-validation.md). Overlapping observations are not counted as independent, and failed or invalidated scenarios are retained rather than discarded.

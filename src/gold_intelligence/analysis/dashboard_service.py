@@ -104,6 +104,10 @@ def run_dashboard_backtest(
     spread_price_units: float | None = None,
     max_oos_bars: int = DEFAULT_BACKTEST_OOS_BARS,
     minimum_sample_trades: int = 30,
+    commission_per_unit_per_side: float = 0.0,
+    slippage_price_units: float = 0.0,
+    account_equity: float = 10000.0,
+    risk_per_trade_fraction: float = 0.01,
 ) -> tuple[BacktestReport | None, str | None]:
     """Run chronological walk-forward validation for the selected decision timeframe.
 
@@ -136,15 +140,19 @@ def run_dashboard_backtest(
     oos_index = max(0, len(closed) - max_oos_bars)
     oos_start = closed[oos_index].timestamp + timedelta(seconds=timeframe.seconds)
     analysis_config = MultiTimeframeConfig(timeframes=(timeframe,))
-    config = BacktestConfig(
-        out_of_sample_start=oos_start,
-        spread_price_units=float(spread_price_units),
-        decision_timeframes=(timeframe,),
-        minimum_sample_trades=minimum_sample_trades,
-        analysis_config=analysis_config,
-        scenario_config=replace(scenario_config, decision_timeframe=timeframe),
-    )
     try:
+        config = BacktestConfig(
+            out_of_sample_start=oos_start,
+            spread_price_units=float(spread_price_units),
+            decision_timeframes=(timeframe,),
+            minimum_sample_trades=minimum_sample_trades,
+            analysis_config=analysis_config,
+            scenario_config=replace(scenario_config, decision_timeframe=timeframe),
+            commission_per_unit_per_side=commission_per_unit_per_side,
+            slippage_price_units=slippage_price_units,
+            account_equity=account_equity,
+            risk_per_trade_fraction=risk_per_trade_fraction,
+        )
         report = walk_forward_validate({timeframe: closed}, symbol=symbol, as_of=cutoff, config=config)
     except (TypeError, ValueError) as exc:
         return None, f"Backtest unavailable: {exc}"

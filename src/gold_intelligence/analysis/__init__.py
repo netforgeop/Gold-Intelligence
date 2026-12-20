@@ -28,8 +28,19 @@ from .scenarios import (
     MarketScenario, PriceReference, ScenarioConfig, ScenarioKind, ScenarioStatus,
     generate_scenarios,
 )
-from .backtest import BacktestConfig, walk_forward_validate
+from .backtest import (
+    BacktestConfig, classify_market_regime, metrics_by_regime, walk_forward_validate,
+)
 from .backtest_models import BacktestReport, HypotheticalTrade, PerformanceMetrics, SimulatedOutcome
+from .validation import (
+    EvaluationWindow, SensitivityPoint, WalkForwardConfig, WalkForwardResult,
+    evaluate_timeframe_windows, sensitivity_analysis, walk_forward_windows,
+)
+from .scenario_quality import (
+    ResolvedScenario, ScenarioQualityConfig, ScenarioQualityRecord, ScenarioQualityReport,
+    ScenarioResolution, resolve_scenario, track_scenarios,
+)
+from .data_quality import CandleGap, DataQualityReport, inspect_candle_data
 
 __all__ = [
     "IndicatorSeries", "calculate_ema", "calculate_rsi", "calculate_atr",
@@ -44,4 +55,10 @@ __all__ = [
     "PriceReference", "ScenarioConfig", "ScenarioKind", "ScenarioStatus",
     "generate_scenarios", "BacktestConfig", "walk_forward_validate", "BacktestReport",
     "HypotheticalTrade", "PerformanceMetrics", "SimulatedOutcome",
+    "classify_market_regime", "metrics_by_regime", "WalkForwardConfig", "WalkForwardResult",
+    "EvaluationWindow", "SensitivityPoint", "evaluate_timeframe_windows",
+    "walk_forward_windows", "sensitivity_analysis", "ScenarioQualityConfig",
+    "ScenarioQualityRecord", "ScenarioQualityReport", "ScenarioResolution",
+    "ResolvedScenario", "resolve_scenario", "track_scenarios", "CandleGap",
+    "DataQualityReport", "inspect_candle_data",
 ]

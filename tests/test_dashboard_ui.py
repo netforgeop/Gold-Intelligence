@@ -376,6 +376,12 @@ def test_all_analysis_sections_show_source_values(qt_app, tmp_path):
         assert "Max drawdown:" in backtest
         assert "Profit factor:" in backtest
         assert "fixed spread 0.2 price units" in backtest
+        assert "commission" in backtest and "slippage" in backtest
+        assert "Hypothetical risk sizing:" in backtest
+        assert "Average R multiple:" in backtest
+        assert "Gross P&L:" in backtest
+        assert "Net P&L:" in backtest
+        assert "By regime:" in backtest or "By regime " in backtest
         assert "Warning: Insufficient out-of-sample sample" in backtest
         assert "not a real order" in backtest
 

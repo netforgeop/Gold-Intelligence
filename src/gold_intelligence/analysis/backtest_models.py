@@ -29,6 +29,15 @@ class PerformanceMetrics:
     average_planned_risk_reward: float | None
     maximum_consecutive_losses: int
     net_pnl_price_units: float
+    gross_pnl_price_units: float = 0.0
+    total_commission_price_units: float = 0.0
+    total_spread_cost_price_units: float = 0.0
+    total_slippage_cost_price_units: float = 0.0
+    gross_pnl_account: float = 0.0
+    net_pnl_account: float = 0.0
+    average_planned_risk_per_unit: float | None = None
+    average_position_units: float | None = None
+    average_r_multiple: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +58,17 @@ class HypotheticalTrade:
     exit_reason: str
     evidence_ids: tuple[str, ...]
     assumptions_note: str
+    gross_pnl_price_units: float = 0.0
+    commission_price_units: float = 0.0
+    spread_cost_price_units: float = 0.0
+    slippage_cost_price_units: float = 0.0
+    planned_risk_per_unit: float = 0.0
+    position_units: float = 0.0
+    risk_amount_account: float = 0.0
+    gross_pnl_account: float = 0.0
+    net_pnl_account: float = 0.0
+    r_multiple: float | None = None
+    regime: str = "UNKNOWN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,3 +89,9 @@ class BacktestReport:
     by_timeframe: tuple[tuple[Timeframe, PerformanceMetrics], ...]
     warnings: tuple[str, ...]
     assumptions: tuple[str, ...]
+    slippage_price_units: float = 0.0
+    commission_per_unit_per_side: float = 0.0
+    account_equity: float = 10000.0
+    risk_per_trade_fraction: float = 0.01
+    by_regime: tuple[tuple[str, PerformanceMetrics], ...] = ()
+    truncated_exits: int = 0
