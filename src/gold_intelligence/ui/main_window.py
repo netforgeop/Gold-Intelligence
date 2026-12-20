@@ -108,6 +108,12 @@ class TradingDashboard(QMainWindow):
         self.panel_content = panel
 
         panel_title = QLabel("MARKET DETAILS"); panel_title.setObjectName("sectionTitle"); panel_layout.addWidget(panel_title)
+
+        self._section(panel_layout, "تفسیر هوش مصنوعی · اختیاری")
+        self.ai_panel = self._panel_label(panel_layout, "در انتظار تحلیل", "panelText")
+        self.ai_panel.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        panel_layout.addWidget(self._divider())
+
         self.market_state = self._detail(panel_layout, "DATA STATE", "DISCONNECTED")
         self.timeframe_detail = self._detail(panel_layout, "TIMEFRAME", "M1")
         self.tick_time = self._detail(panel_layout, "LAST TICK (UTC)", "—")
@@ -123,10 +129,6 @@ class TradingDashboard(QMainWindow):
         self._section(panel_layout, "SCENARIOS · ANALYTICAL ONLY")
         self.scenario_summary = self._panel_label(panel_layout, "Waiting for analysis", "detailValue")
         self.scenario_evidence = self._panel_label(panel_layout, "No analysis evidence yet", "muted")
-        panel_layout.addWidget(self._divider())
-
-        self._section(panel_layout, "AI COMMENTARY · OPTIONAL")
-        self.ai_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
         panel_layout.addWidget(self._divider())
 
         self._section(panel_layout, "ECONOMIC CALENDAR · OPTIONAL")
@@ -236,7 +238,7 @@ class TradingDashboard(QMainWindow):
         for key, button in self.tf_buttons.items(): button.setChecked(key is tf)
         self._update_chart_status()
         self._clear_chart_overlays()
-        self.ai_panel.setText("Waiting for selected timeframe analysis")
+        self.ai_panel.setText("در انتظار تحلیل تایم‌فریم انتخاب‌شده")
         self.calendar_panel.setText("Waiting for calendar update")
         self._invoke_worker_timeframe(value)
 
@@ -274,7 +276,7 @@ class TradingDashboard(QMainWindow):
         self.analysis_explanation.setText("No timeframe data is fabricated or substituted.")
         self.scenario_summary.setText("Scenarios unavailable.\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
         self.scenario_evidence.setText(message)
-        self.ai_panel.setText("AI commentary unavailable while analysis is unavailable.")
+        self.ai_panel.setText("تفسیر هوش مصنوعی هنگام در دسترس نبودن تحلیل نمایش داده نمی‌شود.")
         self.calendar_panel.setText("Economic calendar unavailable while analysis is unavailable.")
         for label in (self.indicator_panel, self.structure_panel, self.levels_panel,
                       self.zones_panel, self.backtest_panel):
@@ -284,14 +286,14 @@ class TradingDashboard(QMainWindow):
     def _on_enrichment(self, update) -> None:
         try:
             if not isinstance(update, EnrichmentUpdate):
-                self.ai_panel.setText("AI commentary unavailable: invalid enrichment update.")
+                self.ai_panel.setText("تفسیر هوش مصنوعی در دسترس نیست: به‌روزرسانی نامعتبر.")
                 self.calendar_panel.setText("Economic calendar unavailable: invalid enrichment update.")
                 return
             if update.decision_timeframe is not self.current_timeframe:
                 return
             self._apply_enrichment(update)
         except Exception as exc:
-            self.ai_panel.setText(f"AI commentary unavailable: {exc}")
+            self.ai_panel.setText(f"تفسیر هوش مصنوعی در دسترس نیست: {exc}")
             self.calendar_panel.setText(f"Economic calendar unavailable: {exc}")
 
     def _apply_enrichment(self, update: EnrichmentUpdate) -> None:
@@ -299,20 +301,20 @@ class TradingDashboard(QMainWindow):
         stamp = update.calculated_at.strftime("%Y-%m-%d %H:%M UTC")
         if advisor.available and advisor.summary:
             lines = [
-                f"AI explanation · {update.decision_timeframe.value} · {stamp}",
+                f"تفسیر هوش مصنوعی · {update.decision_timeframe.value} · {stamp}",
                 advisor.summary.strip(),
             ]
             if advisor.caveats:
-                lines.append("Caveats: " + " ".join(advisor.caveats))
-            lines.append("Optional provider commentary on the deterministic evidence above; not a prediction, direction or trade instruction.")
+                lines.append("نکات احتیاطی: " + " ".join(advisor.caveats))
+            lines.append("این متن توضیح اختیاری سرویس هوش مصنوعی درباره شواهد تحلیل قطعی است؛ پیش‌بینی، جهت یا دستور معامله نیست.")
             self.ai_panel.setText("\n".join(lines))
         else:
             error = advisor.error or "AI service is not configured."
             hint = (" Configure GOLD_AI_API_KEY, GOLD_AI_ENDPOINT and GOLD_AI_MODEL in .env or the environment."
                     if "not configured" in error.lower() else "")
             self.ai_panel.setText(
-                f"AI commentary unavailable: {error}{hint}\n"
-                "Technical analysis, scenarios and backtest do not depend on AI."
+                f"تفسیر هوش مصنوعی در دسترس نیست: {error}{hint}\n"
+                "تحلیل تکنیکال، سناریوها و بک‌تست به هوش مصنوعی وابسته نیست."
             )
         calendar = update.calendar
         if calendar.available:

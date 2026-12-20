@@ -50,7 +50,7 @@ class CloudAdvisor:
             "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": "Explain only the supplied deterministic technical evidence. Do not predict prices, provide trading advice, invent facts, or claim certainty. Return JSON with exactly a string summary and an array of string caveats."},
+                {"role": "system", "content": "Explain only the supplied deterministic technical evidence. Do not predict prices, provide trading advice, invent facts, or claim certainty. Write the summary and every caveat in Persian (Farsi) using Persian script; keep numbers as digits. Return JSON with exactly a string summary and an array of string caveats."},
                 {"role": "user", "content": json.dumps(technical_snapshot, separators=(",", ":"))},
             ],
         }

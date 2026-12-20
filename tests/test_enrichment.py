@@ -150,7 +150,7 @@ def test_dashboard_displays_ai_and_calendar_or_explicit_unconfigured_messages(qt
         calendar_text = window.calendar_panel.text()
         assert "AI service is not configured" in ai_text
         assert "GOLD_AI_API_KEY" in ai_text and "GOLD_AI_ENDPOINT" in ai_text
-        assert "do not depend on AI" in ai_text
+        assert "وابسته نیست" in ai_text
         assert "News calendar is not configured" in calendar_text
         assert "FINNHUB_API_KEY" in calendar_text
         assert "do not depend on the calendar" in calendar_text
@@ -163,8 +163,8 @@ def test_dashboard_displays_ai_and_calendar_or_explicit_unconfigured_messages(qt
             CalendarResult(True, (event,), now, False),
         ))
         assert "Evidence is mixed and balanced." in window.ai_panel.text()
-        assert "Caveats: Not predictive." in window.ai_panel.text()
-        assert "not a prediction, direction or trade instruction" in window.ai_panel.text()
+        assert "نکات احتیاطی: Not predictive." in window.ai_panel.text()
+        assert "پیش‌بینی، جهت یا دستور معامله نیست" in window.ai_panel.text()
         assert "US CPI" in window.calendar_panel.text()
         assert "USD" in window.calendar_panel.text() and "high" in window.calendar_panel.text()
         assert "Source: Finnhub economic calendar" in window.calendar_panel.text()
@@ -179,12 +179,12 @@ def test_dashboard_displays_ai_and_calendar_or_explicit_unconfigured_messages(qt
         assert window.ai_panel.text() == before
 
         window._on_enrichment("not an update")
-        assert "invalid enrichment update" in window.ai_panel.text()
+        assert "به‌روزرسانی نامعتبر" in window.ai_panel.text()
 
         snapshot, _ = make_snapshot(Timeframe.M15, count=80)
         window._on_analysis(snapshot)
         window._set_analysis_unavailable("Analysis unavailable: test")
-        assert "unavailable while analysis" in window.ai_panel.text()
+        assert "هنگام در دسترس نبودن تحلیل" in window.ai_panel.text()
         assert "unavailable while analysis" in window.calendar_panel.text()
     finally:
         window.close()

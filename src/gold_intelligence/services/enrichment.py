@@ -151,6 +151,7 @@ def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
         "instructions": (
             "Explain only this deterministic technical evidence for the selected timeframe. "
             "Do not predict prices, provide trading advice, invent facts, or claim certainty. "
+            "Write the summary and every caveat in Persian (Farsi) using Persian script; keep numbers as digits. "
             "Return JSON with exactly a string summary and an array of string caveats."
         ),
     }
