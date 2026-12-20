@@ -55,7 +55,8 @@ class CloudAdvisor:
             ],
         }
         request = Request(self.endpoint, data=json.dumps(payload).encode(), method="POST",
-                          headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+                          headers={"Content-Type": "application/json", "User-Agent": "GoldIntelligence/1.0",
+                                   "Authorization": f"Bearer {self.api_key}"})
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 if response.status < 200 or response.status >= 300:
