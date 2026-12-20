@@ -17,6 +17,7 @@ from gold_intelligence.config import Settings
 from gold_intelligence.analysis.dashboard_service import DashboardAnalysis
 from gold_intelligence.market_data.models import Candle, MarketState, Tick, Timeframe
 from gold_intelligence.market_data.provider import MT5Provider
+from gold_intelligence.services.enrichment import EnrichmentUpdate
 from gold_intelligence.storage.sqlite_repository import SQLiteCandleRepository
 from gold_intelligence.ui.worker import MarketWorker
 
@@ -32,7 +33,8 @@ class MarketBridge(QObject):
 
 
 class TradingDashboard(QMainWindow):
-    def __init__(self, provider=None, repository=None) -> None:
+    def __init__(self, provider=None, repository=None, *, advisor=None, calendar=None,
+                 enrichment_interval_seconds: float = 300.0) -> None:
         super().__init__()
         self.setWindowTitle("Gold Intelligence | XAUUSD")
         self.resize(1440, 900)
@@ -40,6 +42,9 @@ class TradingDashboard(QMainWindow):
         settings = Settings.from_env()
         self.repository = repository or SQLiteCandleRepository(settings.database_path)
         self.provider = provider or MT5Provider(settings.mt5_terminal_path)
+        self._advisor = advisor
+        self._calendar = calendar
+        self._enrichment_interval_seconds = enrichment_interval_seconds
         self.current_timeframe = Timeframe.M1
         self.feed_state = MarketState.DISCONNECTED.value
         self._build_ui()
@@ -120,6 +125,14 @@ class TradingDashboard(QMainWindow):
         self.scenario_evidence = self._panel_label(panel_layout, "No analysis evidence yet", "muted")
         panel_layout.addWidget(self._divider())
 
+        self._section(panel_layout, "AI COMMENTARY · OPTIONAL")
+        self.ai_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
+        self._section(panel_layout, "ECONOMIC CALENDAR · OPTIONAL")
+        self.calendar_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
         self._section(panel_layout, "TECHNICAL INDICATORS")
         self.indicator_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
         panel_layout.addWidget(self._divider())
@@ -195,7 +208,11 @@ class TradingDashboard(QMainWindow):
 
     def _setup_worker(self) -> None:
         self.thread = QThread(self)
-        self.worker = MarketWorker(self.provider, self.repository)
+        self.worker = MarketWorker(
+            self.provider, self.repository,
+            advisor=self._advisor, calendar=self._calendar,
+            enrichment_interval_seconds=self._enrichment_interval_seconds,
+        )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.start)
         self.worker.candles_ready.connect(self._on_candles)
@@ -203,6 +220,7 @@ class TradingDashboard(QMainWindow):
         self.worker.tick_ready.connect(self._on_tick)
         self.worker.status_changed.connect(self._on_status)
         self.worker.analysis_ready.connect(self._on_analysis)
+        self.worker.enrichment_ready.connect(self._on_enrichment)
         self.worker.finished.connect(self.thread.quit)
         self.worker.timeframe_changed.connect(lambda tf: setattr(self, "current_timeframe", Timeframe(tf)))
         self.thread.start()
@@ -218,6 +236,8 @@ class TradingDashboard(QMainWindow):
         for key, button in self.tf_buttons.items(): button.setChecked(key is tf)
         self._update_chart_status()
         self._clear_chart_overlays()
+        self.ai_panel.setText("Waiting for selected timeframe analysis")
+        self.calendar_panel.setText("Waiting for calendar update")
         self._invoke_worker_timeframe(value)
 
     def _invoke_worker_timeframe(self, value: str) -> None:
@@ -254,10 +274,79 @@ class TradingDashboard(QMainWindow):
         self.analysis_explanation.setText("No timeframe data is fabricated or substituted.")
         self.scenario_summary.setText("Scenarios unavailable.\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
         self.scenario_evidence.setText(message)
+        self.ai_panel.setText("AI commentary unavailable while analysis is unavailable.")
+        self.calendar_panel.setText("Economic calendar unavailable while analysis is unavailable.")
         for label in (self.indicator_panel, self.structure_panel, self.levels_panel,
                       self.zones_panel, self.backtest_panel):
             label.setText(message)
         self._clear_chart_overlays()
+
+    def _on_enrichment(self, update) -> None:
+        try:
+            if not isinstance(update, EnrichmentUpdate):
+                self.ai_panel.setText("AI commentary unavailable: invalid enrichment update.")
+                self.calendar_panel.setText("Economic calendar unavailable: invalid enrichment update.")
+                return
+            if update.decision_timeframe is not self.current_timeframe:
+                return
+            self._apply_enrichment(update)
+        except Exception as exc:
+            self.ai_panel.setText(f"AI commentary unavailable: {exc}")
+            self.calendar_panel.setText(f"Economic calendar unavailable: {exc}")
+
+    def _apply_enrichment(self, update: EnrichmentUpdate) -> None:
+        advisor = update.advisor
+        stamp = update.calculated_at.strftime("%Y-%m-%d %H:%M UTC")
+        if advisor.available and advisor.summary:
+            lines = [
+                f"AI explanation · {update.decision_timeframe.value} · {stamp}",
+                advisor.summary.strip(),
+            ]
+            if advisor.caveats:
+                lines.append("Caveats: " + " ".join(advisor.caveats))
+            lines.append("Optional provider commentary on the deterministic evidence above; not a prediction, direction or trade instruction.")
+            self.ai_panel.setText("\n".join(lines))
+        else:
+            error = advisor.error or "AI service is not configured."
+            hint = (" Configure GOLD_AI_API_KEY, GOLD_AI_ENDPOINT and GOLD_AI_MODEL in .env or the environment."
+                    if "not configured" in error.lower() else "")
+            self.ai_panel.setText(
+                f"AI commentary unavailable: {error}{hint}\n"
+                "Technical analysis, scenarios and backtest do not depend on AI."
+            )
+        calendar = update.calendar
+        if calendar.available:
+            retrieved = (calendar.retrieved_at_utc.strftime("%Y-%m-%d %H:%M UTC")
+                         if calendar.retrieved_at_utc is not None else "unknown time")
+            lines = [f"Finnhub economic calendar · next 7 days · retrieved {retrieved}"]
+            if calendar.stale:
+                lines.append("Data is marked stale.")
+            if not calendar.events:
+                lines.append("No economic events were returned for this period.")
+            for event in calendar.events[:8]:
+                values = []
+                if event.actual is not None:
+                    values.append(f"actual {event.actual}")
+                if event.forecast is not None:
+                    values.append(f"forecast {event.forecast}")
+                if event.previous is not None:
+                    values.append(f"previous {event.previous}")
+                suffix = " · " + " · ".join(values) if values else ""
+                lines.append(
+                    f"{event.event_time_utc.strftime('%m-%d %H:%M UTC')} · {event.currency} · "
+                    f"{event.impact} · {event.event}{suffix}"
+                )
+            if len(calendar.events) > 8:
+                lines.append(f"{len(calendar.events) - 8} more event(s) not shown.")
+            lines.append("Source: Finnhub economic calendar. Missing values are not filled.")
+            self.calendar_panel.setText("\n".join(lines))
+        else:
+            error = calendar.error or "News calendar is not configured."
+            hint = " Configure FINNHUB_API_KEY in .env or the environment." if "not configured" in error.lower() else ""
+            self.calendar_panel.setText(
+                f"Economic calendar unavailable: {error}{hint}\n"
+                "Technical analysis, scenarios and backtest do not depend on the calendar."
+            )
 
     def _on_analysis(self, snapshot: DashboardAnalysis) -> None:
         try:

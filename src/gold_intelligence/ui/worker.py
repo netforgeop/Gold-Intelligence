@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import time
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
@@ -13,6 +14,9 @@ from gold_intelligence.analysis.multi_timeframe import MultiTimeframeConfig
 from gold_intelligence.analysis.scenarios import ScenarioConfig
 from gold_intelligence.market_data.models import Candle, MarketState, Timeframe, Tick
 from gold_intelligence.market_data.provider import MarketDataProvider
+from gold_intelligence.services.ai_advisor import AdvisorResult, CloudAdvisor
+from gold_intelligence.services.enrichment import EnrichmentUpdate, build_technical_snapshot
+from gold_intelligence.services.news_calendar import CalendarResult, FinnhubCalendar
 from gold_intelligence.storage.sqlite_repository import CandleRepository
 
 
@@ -23,11 +27,14 @@ class MarketWorker(QObject):
     status_changed = Signal(str, str)
     timeframe_changed = Signal(str)
     analysis_ready = Signal(object)
+    enrichment_ready = Signal(object)
     finished = Signal()
 
     def __init__(self, provider: MarketDataProvider, repository: CandleRepository,
                  symbol: str = "XAUUSD", poll_interval_ms: int = 2000,
-                 history_count: int = 500, stale_after_seconds: int = 30) -> None:
+                 history_count: int = 500, stale_after_seconds: int = 30,
+                 advisor: CloudAdvisor | None = None, calendar: FinnhubCalendar | None = None,
+                 enrichment_interval_seconds: float = 300.0) -> None:
         super().__init__()
         self.provider = provider
         self.repository = repository
@@ -43,6 +50,11 @@ class MarketWorker(QObject):
         self._backtest_cache_key: tuple | None = None
         self._backtest_report = None
         self._backtest_note: str | None = None
+        self._advisor = advisor if advisor is not None else CloudAdvisor()
+        self._calendar = calendar if calendar is not None else FinnhubCalendar()
+        self.enrichment_interval_seconds = max(0.0, float(enrichment_interval_seconds))
+        self._enrichment_key: tuple | None = None
+        self._enrichment_last = 0.0
 
     @Slot()
     def start(self) -> None:
@@ -141,8 +153,51 @@ class MarketWorker(QObject):
             )
             snapshot = self._attach_backtest(snapshot, data, scenario_config)
             self.analysis_ready.emit(snapshot)
+            self._publish_enrichment(snapshot)
         except Exception as exc:
             self.status_changed.emit(MarketState.HISTORICAL.value, f"Analysis unavailable: {exc}")
+
+    def _publish_enrichment(self, snapshot) -> None:
+        """Fetch optional AI commentary and economic calendar in the worker thread."""
+        if self._stopping:
+            return
+        report = snapshot.report
+        summary = report.summary
+        key = (
+            snapshot.decision_timeframe.value,
+            tuple(
+                (
+                    item.timeframe.value,
+                    item.latest_candle_timestamp.isoformat() if item.latest_candle_timestamp else None,
+                    item.availability.value,
+                    item.freshness.value,
+                )
+                for item in report.timeframes
+            ),
+            summary.state.value,
+            summary.confluence_score,
+            tuple((scenario.kind.value, scenario.status.value, scenario.risk_reward)
+                  for scenario in snapshot.scenarios),
+        )
+        now = time.monotonic()
+        timeframe_changed = self._enrichment_key is None or key[0] != self._enrichment_key[0]
+        if not timeframe_changed and now - self._enrichment_last < self.enrichment_interval_seconds:
+            return
+        calculated = datetime.now(timezone.utc)
+        try:
+            payload = build_technical_snapshot(snapshot)
+            advisor_result = self._advisor.explain(technical_snapshot=payload)
+            today = calculated.date()
+            calendar_result = self._calendar.fetch(today, today + timedelta(days=7), now=calculated)
+        except Exception as exc:
+            advisor_result = AdvisorResult(False, None, (), f"AI enrichment unavailable: {type(exc).__name__}.")
+            calendar_result = CalendarResult(False, (), None, True,
+                                             f"News calendar unavailable: {type(exc).__name__}.")
+        self._enrichment_key = key
+        self._enrichment_last = time.monotonic()
+        self.enrichment_ready.emit(EnrichmentUpdate(
+            report.symbol, snapshot.decision_timeframe, calculated, advisor_result, calendar_result,
+        ))
 
     def _attach_backtest(self, snapshot, data, scenario_config: ScenarioConfig):
         spread_key = None if self._last_spread is None else round(self._last_spread, 8)

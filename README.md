@@ -12,6 +12,7 @@ py -3.13 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -e ".[test]"
 Copy-Item .env.example .env
+# Edit .env to set optional GOLD_AI_API_KEY/GOLD_AI_ENDPOINT/GOLD_AI_MODEL and FINNHUB_API_KEY
 $env:MT5_TERMINAL_PATH = "C:\Program Files\MetaTrader 5\terminal64.exe" # optional
 $env:GOLD_INTELLIGENCE_DB_PATH = "$env:LOCALAPPDATA\GoldIntelligence\market.sqlite3" # optional
 python -m gold_intelligence.app
@@ -23,13 +24,15 @@ After editable installation, `gold-intelligence` is an equivalent entry point. T
 
 Double-click `Gold Intelligence.cmd` in this folder to start the dashboard on Windows. It uses the project `.venv` (without a console window) and stores local candles in `data\gold_intelligence.sqlite3` unless `GOLD_INTELLIGENCE_DB_PATH` is already set. MetaTrader 5 must be installed and signed in to a broker account that provides XAUUSD. The app is read-only and never places or modifies orders.
 
+To enable the optional AI commentary and economic calendar, copy `.env.example` to `.env` in this folder and fill `GOLD_AI_API_KEY`, `GOLD_AI_ENDPOINT`, `GOLD_AI_MODEL` and/or `FINNHUB_API_KEY`, then restart the app. The app loads `.env` automatically; existing environment variables take precedence. Without keys, the AI and calendar sections show explicit not-configured messages and core analysis works normally.
+
 ## Capabilities and boundaries
 
 - Stage E independently analyzes M1/M5/M15/M30/H1/H4/D1 at an explicit UTC cut; unfinished bars are excluded. Missing/stale/invalid states and conflicting evidence are preserved. The weighted evidence balance is not a probability.
 - Stage F emits conditional bullish/bearish/range scenarios with evidence, source-derived references, status, failure reasons and no execution.
 - Stage G evaluates scenarios chronologically after a configured OOS split with explicit positive spread, configurable slippage and commission, gross/net P&L, conservative same-candle stop-first handling, hypothetical risk-per-trade sizing, performance metrics and insufficient-sample warnings. Multi-window in-sample/out-of-sample walk-forward evaluation, one-factor cost sensitivity, scenario quality tracking and candle data-quality inspection are provided as deterministic read-only APIs. All results are hypothetical, not account-return evidence or profitability claims.
 - The dashboard retains MT5/SQLite/timeframe behavior and runs provider, analysis and dashboard backtesting work in its worker thread. The scrollable right panel shows market details, multi-timeframe analysis, scenarios, indicators (EMA20/50/100/200, RSI, ATR), market structure (HH/HL/LH/LL/EQH/EQL, BOS/CHoCH), support/resistance, supply/demand and hypothetical backtesting for the selected timeframe. The chart renders broker candles with EMA overlays, nearest confirmed support/resistance and supply/demand zone lines, recent confirmed BOS/CHoCH markers and scenario entry/invalidation/target lines; developing zones are dotted and labeled UNCONFIRMED. Chart and analysis prices are sourced from broker history. Analysis timeframes not present in cache are explicitly unavailable; there is no hidden timeframe substitution. A `None` evidence balance is shown as unavailable, and missing or stale states are preserved in the panel.
-- Cloud narrative and economic calendar are optional; configure `GOLD_AI_API_KEY`, `GOLD_AI_ENDPOINT`, `GOLD_AI_MODEL`, and/or `FINNHUB_API_KEY` as documented in [optional services](docs/optional-services.md). No credentials are required for core operation and none should be committed. Optional services are not invoked automatically by the dashboard.
+- Cloud narrative and economic calendar are optional; configure `GOLD_AI_API_KEY`, `GOLD_AI_ENDPOINT`, `GOLD_AI_MODEL`, and/or `FINNHUB_API_KEY` in `.env` or the environment as documented in [optional services](docs/optional-services.md). The dashboard worker calls them when configured, off the GUI thread and throttled (default once per 5 minutes, refreshed on timeframe change), and shows their results in dedicated scroll-panel sections. AI output explains the deterministic snapshot only and cannot change signals, direction or trades; calendar events come only from Finnhub. Without keys the sections show explicit not-configured messages. No credentials are required for core operation and none should be committed.
 
 See the [architecture index](docs/architecture.md), [backtest assumptions](docs/analysis-backtest.md), [validation, scenario quality and data integrity](docs/analysis-validation.md), and [dashboard integration notes](docs/dashboard-analysis.md).
 

@@ -2,6 +2,7 @@ import io
 import json
 from datetime import date, datetime, timezone
 
+from gold_intelligence.config import load_env_file
 from gold_intelligence.services.ai_advisor import CloudAdvisor
 from gold_intelligence.services.news_calendar import FinnhubCalendar
 
@@ -59,3 +60,23 @@ def test_news_events_are_utc_and_provenanced(monkeypatch):
     assert event.event_time_utc == now.replace(minute=0)
     assert event.actual == "3.0" and event.forecast == "2.9" and event.previous == "2.8"
     assert event.source == "Finnhub economic calendar" and event.retrieved_at_utc == now
+
+
+def test_env_loader_reads_local_file_without_overwriting_existing_env(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "[TEMPLATE]\n# comment\nGOLD_AI_API_KEY=from-file\n"
+        "export GOLD_AI_MODEL=\"model-x\"\nFINNHUB_API_KEY='secret-y'\n"
+        "GOLD_INTELLIGENCE_DB_PATH=keep-existing\n",
+        encoding="utf-8",
+    )
+    for name in ("GOLD_AI_API_KEY", "GOLD_AI_MODEL", "FINNHUB_API_KEY", "GOLD_INTELLIGENCE_DB_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GOLD_INTELLIGENCE_DB_PATH", "already-set")
+    loaded = load_env_file(env_file)
+    assert loaded == env_file
+    assert __import__("os").environ["GOLD_AI_API_KEY"] == "from-file"
+    assert __import__("os").environ["GOLD_AI_MODEL"] == "model-x"
+    assert __import__("os").environ["FINNHUB_API_KEY"] == "secret-y"
+    assert __import__("os").environ["GOLD_INTELLIGENCE_DB_PATH"] == "already-set"
+    assert load_env_file(tmp_path / "missing.env") is None
