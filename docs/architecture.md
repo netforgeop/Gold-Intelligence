@@ -1,29 +1,21 @@
-# Architecture — desktop dashboard milestone
+# Architecture and boundaries
 
-## Modules and ownership
+## Modules
 
-- `market_data/models.py` — immutable provider-attributed Tick/Candle data, UTC timestamps, supported timeframe enum, validation, and explicit LIVE/DELAYED/HISTORICAL/DISCONNECTED states.
-- `market_data/provider.py` — read-only MT5 provider. All API use stays in the worker thread. No order API is present.
-- `storage/sqlite_repository.py` — candle contract and SQLite persistence. Conflict key `(symbol, timeframe, timestamp, provider)` prevents duplicate rows while retaining provenance.
-- `ui/worker.py` — QObject moved to a dedicated QThread. Connects/reconnects, fetches historical rates and ticks, assesses tick freshness, persists broker candle data and emits Qt signals. Poll interval is at least 1 second (dashboard default 2 seconds); tick live threshold defaults to 30 seconds.
-- `ui/main_window.py` — responsive dark PySide6 shell, timeframe controls, quote/status panels, QWebEngineView and QWebChannel.
-- `ui/chart.html` and `ui/assets/` — local TradingView Lightweight Charts build, historical setData and latest broker-bar updates, plus visible attribution/license.
-- `analysis/` — standalone deterministic calculations over normalized candles. Indicators, confirmed market structure, support/resistance, and rule-based supply/demand do not import PySide6, MT5 connection code, AI providers, or execution. Each analysis method accepts an explicit `as_of` time and excludes candles whose timeframe close is later. Detailed rules: [Stage C](analysis-market-structure.md), [Stage D](analysis-levels-zones.md), [Stage E](analysis-multi-timeframe.md), [Stage F](analysis-scenarios.md), [Stage G](analysis-backtest.md), and [dashboard analysis](dashboard-analysis.md), and [optional AI/news services](optional-services.md).
+- `market_data/` — normalized UTC candle/tick models and the read-only MT5 provider. There is no order placement API.
+- `storage/` — SQLite candle repository keyed by symbol/timeframe/time/provider.
+- `analysis/` — provider-independent deterministic indicators, structure, levels/zones, multi-timeframe evidence, scenarios, chronological hypothetical validation, and a dashboard snapshot adapter. It imports neither PySide6 nor MT5 connection code.
+- `ui/` — dark PySide6 shell, local Lightweight Charts asset and QWebChannel, plus a worker thread for provider, persistence, and analysis work.
+- `services/` — opt-in cloud AI and Finnhub economic-calendar adapters. They do not determine technical direction and are not automatically invoked by the dashboard.
 
-## Data flow
+Detailed documentation: [market structure](analysis-market-structure.md), [levels/zones](analysis-levels-zones.md), [multi-timeframe analysis](analysis-multi-timeframe.md), [scenarios](analysis-scenarios.md), [walk-forward validation](analysis-backtest.md), [dashboard analysis](dashboard-analysis.md), and [optional AI/news services](optional-services.md).
 
-On startup the worker emits cached database history marked HISTORICAL, then attempts terminal connection and fetches actual broker history for the selected timeframe. Incoming actual tick records are timestamp-checked before the UI can label the connection LIVE. Stale data is DELAYED; provider failures are DISCONNECTED. The worker polls actual broker bars and upserts them in SQLite; it does not infer OHLC candles from tick values. The most recent broker bar updates the displayed series without replacing the whole historical dataset.
+## Data and timing
 
-Timeframe requests are queued to the worker thread. All MT5 and SQLite work is performed there; UI slots and chart JavaScript calls execute on the main thread. QWebChannel exposes `requestTimeframe` from JavaScript and delivers status changes to JavaScript. UTC is retained in model and DB and converted to Unix seconds for Lightweight Charts.
+Market timestamps are retained in UTC. Analysis accepts explicit `as_of` cuts and excludes unfinished candles. Each timeframe is independently analyzed; absent, invalid, stale, partial, and conflicting data remain explicit. The confluence score is a descriptive weighted evidence balance, never a movement probability. Scenarios require traceable source evidence and never place trades. Backtesting separates a fixed development warm-up period from OOS scoring, applies required explicit costs, and uses conservative OHLC ambiguity assumptions.
 
-## Scope and safety
+The dashboard worker operates outside the GUI thread, loads selected broker history, persists source candles, and emits snapshots. Available entry/watch, invalidation and target references are shown as chart price lines. Cache-only timeframes are visibly unavailable when no broker history for them has been fetched; the app does not fabricate or resample candles. Quotes and historical candles retain distinct state labels.
 
-MT5 adapter operations are initialize/shutdown, connectivity check, symbol selection for reads, tick read, and rates read. There are no order placement/modification/close functions. No external price source, AI, news, forecasts, or signal generation is added. All chart values must originate in provider candles; there are no sample or simulated values.
+## Safety and honest limitations
 
-## Dependencies / licensing
-
-PySide6's Qt WebEngine and WebChannel are required. Lightweight Charts 5.4.0 is bundled at `ui/assets/lightweight-charts.standalone.production.js` to avoid CDN/runtime network dependence. TradingView attribution is shown in the embedded page; the accompanying Apache 2.0 license notice is bundled beside the asset.
-
-## Known operational limitations
-
-No MT5 market-session calendar is queried: market closed is inferred from a stale last tick. A terminal's last known tick may itself be old after the market closes; it is shown as DELAYED, not LIVE. If terminal calls hang beyond their vendor timeout, the worker thread can remain occupied; the GUI remains separate but graceful shutdown duration depends on MT5 call completion. Windows end-to-end startup and open-market behavior remain to be exercised on the user's actual machine before those are claimed verified.
+No guaranteed prediction, unvalidated probability, auto-trading, or order functionality exists. AI output is optional untrusted narrative and news results carry provider and retrieval provenance. Credentials are environment-only and must not enter Git. External services have not been exercised with live keys. PySide6 is unavailable in the current test runner, so dashboard runtime tests are skipped; Windows MT5/Qt WebEngine end-to-end behavior also requires a user-machine smoke test. Backtest performance is not evidence of profitability; small or empty samples receive warnings.

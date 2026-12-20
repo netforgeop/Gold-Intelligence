@@ -1,10 +1,10 @@
 # Gold Intelligence
 
-Read-only XAUUSD market analysis desktop application. The current dashboard milestone adds a PySide6 terminal shell, embedded TradingView Lightweight Charts, a Qt WebChannel bridge, background MT5 polling, and SQLite persistence. No AI, news, signal generation, external market provider, or order functionality is included.
+Read-only XAUUSD analysis desktop application. It includes deterministic indicators and market structure, multi-timeframe evidence, conditional analytical scenarios, a hypothetical walk-forward evaluation engine, a dark PySide6 dashboard, and opt-in cloud AI/news adapters. It never places or modifies trades.
 
-## Windows setup
+## Setup (Windows / MetaTrader 5)
 
-Requires Windows, Python 3.12+ (verified target: Python 3.13.5), an installed MetaTrader 5 terminal, and a broker/demo account with XAUUSD available. PySide6 installs Qt WebEngine components; the installed Qt WebEngine runtime must be able to launch `QtWebEngineProcess.exe`.
+Requires Windows, Python 3.12+, MetaTrader 5 terminal and a broker account exposing XAUUSD. PySide6 supplies Qt WebEngine; the runtime must be able to launch `QtWebEngineProcess.exe`.
 
 ```powershell
 py -3.13 -m venv .venv
@@ -17,25 +17,20 @@ $env:GOLD_INTELLIGENCE_DB_PATH = "$env:LOCALAPPDATA\GoldIntelligence\market.sqli
 python -m gold_intelligence.app
 ```
 
-Alternatively, after editable installation run `gold-intelligence`. A logged-in terminal is normally required for the MT5 Python integration. The application only reads terminal market data. It does not submit, change, or close orders.
+After editable installation, `gold-intelligence` is an equivalent entry point. The MT5 provider is read-only. No terminal/account is needed for the deterministic analysis, mocked service, or SQLite tests.
 
-## Tests
+## Capabilities and boundaries
 
-```powershell
-python -m pytest
-```
+- Stage E independently analyzes M1/M5/M15/M30/H1/H4/D1 at an explicit UTC cut; unfinished bars are excluded. Missing/stale/invalid states and conflicting evidence are preserved. The weighted evidence balance is not a probability.
+- Stage F emits conditional bullish/bearish/range scenarios with evidence, source-derived references, status, failure reasons and no execution.
+- Stage G evaluates scenarios chronologically after a configured OOS split with explicit positive spread, optional transaction costs, conservative intrabar assumptions, performance metrics and insufficient-sample warnings. It is hypothetical price-unit analysis, not account-return evidence.
+- The dashboard retains MT5/SQLite/timeframe behavior and runs provider and analysis work in its worker thread. Chart and analysis prices are sourced from broker history. Analysis timeframes not present in cache are explicitly unavailable; there is no hidden timeframe substitution.
+- Cloud narrative and economic calendar are optional; configure `GOLD_AI_API_KEY`, `GOLD_AI_ENDPOINT`, `GOLD_AI_MODEL`, and/or `FINNHUB_API_KEY` as documented in [optional services](docs/optional-services.md). No credentials are required for core operation and none should be committed. Optional services are not invoked automatically by the dashboard.
 
-Tests use a fake provider and temporary SQLite databases; no terminal/account is needed. Qt startup tests need a functioning desktop/Qt WebEngine runtime. The chart's historical and live layers are sourced from MT5 only. A stale tick is labeled `DELAYED`, broker candle history is labeled `HISTORICAL`, and provider failures are `DISCONNECTED`. A live claim is made only for a broker tick within the configured 30-second freshness window. During closed market sessions a terminal may continue returning an old last tick; the UI indicates delayed/closed rather than manufacturing movement.
+See the [architecture index](docs/architecture.md), [backtest assumptions](docs/analysis-backtest.md), and [dashboard integration notes](docs/dashboard-analysis.md).
 
-## Chart library and attribution
+## Tests and verification notes
 
-The dashboard bundles TradingView Lightweight Charts 5.4.0 locally, avoiding a runtime CDN dependency. The visible chart includes TradingView attribution/link. Its Apache License 2.0 notice is distributed at `src/gold_intelligence/ui/assets/LIGHTWEIGHT_CHARTS_LICENSE.txt`; the JS asset is in the same folder. Qt WebEngine's QWebChannel transport provides the Python/JavaScript bridge.
+Run `python -m pytest`. The tests use deterministic synthetic candles and mocked network responses. Qt tests require a working PySide6 runtime and are skipped if it is unavailable. No live AI/news credentials, MT5 terminal, profitability, or Windows end-to-end run are claimed by the automated test suite.
 
-## Known limitations
-
-- This code milestone has not been launched on the Windows development machine in this session. The user's reported Qt WebEngine smoke check is acknowledged, but no new end-to-end MT5/chart run is claimed here.
-- Live tick polling is every two seconds and candle polling uses the latest three broker bars; freshness threshold is 30 seconds. Broker/session calendar is not independently queried, so the “market may be closed” message is inferred from stale tick age.
-- The right-hand panel is limited to quote, tick time, selected timeframe, and current OHLC. Advanced indicators and overview/news/AI panels are out of scope.
-- Linux headless test runners may need system OpenGL libraries and a Qt display/offscreen configuration to import PySide6/Qt WebEngine.
-
-See [Architecture](docs/architecture.md) for module boundaries and execution flow.
+The chart bundles TradingView Lightweight Charts 5.4.0 locally and includes visible attribution and its Apache 2.0 license notice. See `src/gold_intelligence/ui/assets/`.
