@@ -177,6 +177,7 @@ def test_chart_javascript_initializes_lightweight_charts_and_bridge(chart_window
         setCandles: typeof window.setCandles,
         setEmaSeries: typeof window.setEmaSeries,
         setAnalysisLevels: typeof window.setAnalysisLevels,
+        setUserZones: typeof window.setUserZones,
         setStructureMarkers: typeof window.setStructureMarkers,
         setChartState: typeof window.setChartState,
         bridge: typeof bridge !== 'undefined' && !!bridge,
@@ -187,7 +188,7 @@ def test_chart_javascript_initializes_lightweight_charts_and_bridge(chart_window
     assert data["lightweight"] is True
     assert data["chart"] is True
     assert data["series"] is True
-    for name in ("setCandles", "setEmaSeries", "setAnalysisLevels", "setStructureMarkers", "setChartState"):
+    for name in ("setCandles", "setEmaSeries", "setAnalysisLevels", "setUserZones", "setStructureMarkers", "setChartState"):
         assert data[name] == "function", name
     assert data["bridge"] is True
     assert data["canvases"] >= 1
@@ -198,7 +199,7 @@ def test_chart_html_has_no_literal_newline_escape_in_script():
     html = Path("src/gold_intelligence/ui/chart.html").read_text(encoding="utf-8")
     script = html.split("<script>")[-1]
     assert chr(92) + "n" not in script
-    for name in ("setCandles", "setEmaSeries", "setAnalysisLevels", "setStructureMarkers", "setChartState"):
+    for name in ("setCandles", "setEmaSeries", "setAnalysisLevels", "setUserZones", "setStructureMarkers", "setChartState"):
         assert f"window.{name}=" in script
 
 
@@ -306,6 +307,53 @@ def test_chart_price_lines_ema_and_markers_update(chart_window):
     assert data["plugin"] is True
     eval_js(chart_window.chart, "window.setStructureMarkers([]);")
     assert json.loads(eval_js(chart_window.chart, "JSON.stringify({count: structureMarkers.length})"))["count"] == 0
+
+
+def test_gold_map_zones_draw_and_clear_on_chart(chart_window):
+    rows = [
+        {"low": 3938.0, "high": 3940.0, "kind": "both", "label": "S/R 3938-3940"},
+        {"low": 3844.0, "high": 3848.0, "kind": "support", "label": "S 3844-3848"},
+        {"low": 3888.0, "high": 3888.0, "kind": "resistance", "label": "R 3888-3888"},
+    ]
+    eval_js(chart_window.chart, f"window.setUserZones({json.dumps(rows)});")
+    raw = eval_js(chart_window.chart, """JSON.stringify({
+        count: userZoneLines.length,
+        prices: userZoneLines.map(l => l.options().price),
+        colors: userZoneLines.map(l => l.options().color),
+        titles: userZoneLines.map(l => l.options().title),
+        styles: userZoneLines.map(l => l.options().lineStyle)
+    })""")
+    data = json.loads(raw)
+    assert data["count"] == 5  # both and support zones draw two boundary lines; single price draws one
+    assert data["prices"] == [3940.0, 3938.0, 3848.0, 3844.0, 3888.0]
+    assert data["colors"] == ["#ff5c6c", "#3b9eff", "#3b9eff", "#3b9eff", "#ff5c6c"]
+    assert data["titles"] == ["S/R 3938-3940", "", "S 3844-3848", "", "R 3888-3888"]
+    assert len(set(data["styles"])) == 1
+
+    # Analysis overlays refresh on every snapshot and must not remove user zones.
+    eval_js(chart_window.chart, "window.setAnalysisLevels([]);")
+    assert json.loads(eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})"))["count"] == 5
+
+    text = "3940 - 3938 🔵🔴\n3848 - 3844 🔵\n"
+    assert chart_window._set_gold_map_text(text) == 2
+    deadline = time.monotonic() + 5.0
+    count = 0
+    while time.monotonic() < deadline:
+        raw = eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})", 1000)
+        if raw:
+            count = json.loads(raw)["count"]
+            if count == 4:
+                break
+        time.sleep(0.03)
+    assert count == 4
+    chart_window._clear_gold_map()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        raw = eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})", 1000)
+        if raw and json.loads(raw)["count"] == 0:
+            break
+        time.sleep(0.03)
+    assert json.loads(eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})"))["count"] == 0
 
 
 def test_all_analysis_sections_show_source_values(qt_app, tmp_path):

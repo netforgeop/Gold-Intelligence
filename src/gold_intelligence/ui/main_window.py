@@ -8,8 +8,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+                               QSizePolicy, QVBoxLayout, QWidget)
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -18,6 +19,7 @@ from gold_intelligence.analysis.dashboard_service import DashboardAnalysis
 from gold_intelligence.market_data.models import Candle, MarketState, Tick, Timeframe
 from gold_intelligence.market_data.provider import MT5Provider
 from gold_intelligence.services.enrichment import EnrichmentUpdate
+from gold_intelligence.services.gold_map import gold_zone_payload, parse_gold_map
 from gold_intelligence.storage.sqlite_repository import SQLiteCandleRepository
 from gold_intelligence.ui.worker import MarketWorker
 
@@ -46,6 +48,8 @@ class TradingDashboard(QMainWindow):
         self._calendar = calendar
         self._enrichment_interval_seconds = enrichment_interval_seconds
         self.current_timeframe = Timeframe.M1
+        self._gold_zones = []
+        self._gold_map_text = ""
         self.feed_state = MarketState.DISCONNECTED.value
         self._build_ui()
         self._setup_worker()
@@ -82,6 +86,10 @@ class TradingDashboard(QMainWindow):
             b = QPushButton(tf.value); b.setCheckable(True); b.setObjectName("timeframe"); b.setChecked(tf is Timeframe.M1)
             b.clicked.connect(lambda checked=False, value=tf.value: self._choose_timeframe(value))
             controls.addWidget(b); self.tf_buttons[tf] = b
+        self.gold_map_button = QPushButton("نقشه گنج"); self.gold_map_button.setObjectName("goldMap")
+        self.gold_map_button.setToolTip("ورود سطوح حمایت و مقاومت از متن یا فایل TXT و رسم روی چارت")
+        self.gold_map_button.clicked.connect(self._open_gold_map_dialog)
+        controls.addSpacing(10); controls.addWidget(self.gold_map_button)
         controls.addStretch()
         self.chart_status = QLabel("MT5 HISTORY · DISCONNECTED · M1"); self.chart_status.setObjectName("muted"); controls.addWidget(self.chart_status)
         chart_layout.addLayout(controls)
@@ -175,6 +183,7 @@ class TradingDashboard(QMainWindow):
             QPushButton#navButton,QPushButton#navActive{background:transparent;color:#738397;border:0;border-radius:10px;font-size:20px} QPushButton#navActive{background:#172535;color:#e6b957}
             QFrame#header{background:#101821;border-bottom:1px solid #1e2a36} QLabel#symbolTitle{font-size:21px;font-weight:700;color:#f3f6fa} QLabel#muted{color:#8190a2} QLabel#sectionTitle{font-size:11px;letter-spacing:1.1px;font-weight:700;color:#8d9aab}
             QPushButton#timeframe{background:transparent;color:#8492a3;border:0;padding:7px 10px;border-radius:6px;font-weight:600} QPushButton#timeframe:checked{background:#1d2a38;color:#f0c466}
+            QPushButton#goldMap{background:#1d2a38;color:#f0c466;border:0;padding:7px 12px;border-radius:6px;font-weight:700} QPushButton#goldMap:hover{background:#24364a}
             QWebEngineView#chartView{background:#0b1118;border:1px solid #1c2935;border-radius:7px}
             QScrollArea#rightPanelScroll{background:#101821;border:0;border-left:1px solid #1d2935}
             QScrollArea#rightPanelScroll > QWidget > QWidget{background:#101821}
@@ -349,6 +358,80 @@ class TradingDashboard(QMainWindow):
                 f"Economic calendar unavailable: {error}{hint}\n"
                 "Technical analysis, scenarios and backtest do not depend on the calendar."
             )
+
+    def _open_gold_map_dialog(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("نقشه گنج — سطوح حمایت و مقاومت")
+        dialog.setModal(True)
+        dialog.resize(430, 520)
+        layout = QVBoxLayout(dialog)
+        help_label = QLabel(
+            "متن نقشه گنج را اینجا بچسبانید یا فایل TXT را انتخاب کنید.\n"
+            "هر خط مانند 3940 - 3938 🔵🔴 باشد. 🔵 حمایت و 🔴 مقاومت است."
+        )
+        help_label.setWordWrap(True)
+        layout.addWidget(help_label)
+        editor = QPlainTextEdit()
+        editor.setPlaceholderText("3940 - 3938 🔵🔴")
+        editor.setPlainText(self._gold_map_text)
+        layout.addWidget(editor, 1)
+        status = QLabel(f"تعداد ناحیه‌های رسم‌شده: {len(self._gold_zones)}")
+        status.setWordWrap(True)
+        layout.addWidget(status)
+        buttons = QHBoxLayout()
+        load_button = QPushButton("انتخاب فایل TXT…")
+        draw_button = QPushButton("رسم روی چارت")
+        clear_button = QPushButton("پاک کردن")
+        close_button = QPushButton("بستن")
+        for button in (load_button, draw_button, clear_button, close_button):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+
+        def load_file() -> None:
+            path, _ = QFileDialog.getOpenFileName(
+                dialog, "انتخاب فایل نقشه گنج", "", "Text files (*.txt);;All files (*)"
+            )
+            if path:
+                try:
+                    editor.setPlainText(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
+                except OSError as exc:
+                    QMessageBox.warning(dialog, "نقشه گنج", f"فایل خوانده نشد: {exc}")
+
+        def draw() -> None:
+            count = self._set_gold_map_text(editor.toPlainText())
+            if count:
+                dialog.accept()
+            else:
+                status.setText("هیچ خط معتبری پیدا نشد. نمونه درست: 3940 - 3938 🔵🔴")
+
+        def clear() -> None:
+            self._clear_gold_map()
+            editor.clear()
+            status.setText("رسم‌ها پاک شد.")
+
+        load_button.clicked.connect(load_file)
+        draw_button.clicked.connect(draw)
+        clear_button.clicked.connect(clear)
+        close_button.clicked.connect(dialog.reject)
+        dialog.exec()
+
+    def _set_gold_map_text(self, text: str) -> int:
+        zones = parse_gold_map(text)
+        if not zones:
+            return 0
+        self._gold_zones = zones
+        self._gold_map_text = text
+        self._apply_gold_zones()
+        return len(zones)
+
+    def _clear_gold_map(self) -> None:
+        self._gold_zones = []
+        self._gold_map_text = ""
+        self._apply_gold_zones()
+
+    def _apply_gold_zones(self) -> None:
+        payload = gold_zone_payload(self._gold_zones)
+        self._run_chart_js(f"window.setUserZones({json.dumps(payload)});")
 
     def _on_analysis(self, snapshot: DashboardAnalysis) -> None:
         try:
@@ -729,6 +812,8 @@ class TradingDashboard(QMainWindow):
             pending, self._pending_js = self._pending_js, []
             for script in pending:
                 self.chart.page().runJavaScript(script)
+            if self._gold_zones:
+                self._apply_gold_zones()
 
     def _run_chart_js(self, script: str) -> None:
         if self._chart_loaded:

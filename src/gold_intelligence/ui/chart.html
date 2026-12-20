@@ -12,7 +12,7 @@ html,body,#chart{height:100%;width:100%;margin:0;background:#0b1118;color:#8c9aa
 <div id="chart"></div>
 <div class="attribution">Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></div>
 <script>
-let chart, series, bridge, analysisLines=[], emaSeries={}, markersPlugin=null, structureMarkers=[], candleTimes=new Set();
+let chart, series, bridge, analysisLines=[], userZoneLines=[], emaSeries={}, markersPlugin=null, structureMarkers=[], candleTimes=new Set();
 const EMA_COLORS={EMA20:'#f0c466',EMA50:'#58a6ff',EMA100:'#b78bfa',EMA200:'#ff9f43'};
 const LINE_STYLE=(LightweightCharts && LightweightCharts.LineStyle) ? LightweightCharts.LineStyle : {Solid:0,Dotted:1,Dashed:2,LargeDashed:3,SparseDotted:4};
 
@@ -86,6 +86,26 @@ window.setAnalysisLevels=function(rows){
    const style=levelStyle(item);
    const labelled=String(item.kind||'').startsWith('scenario_');
    analysisLines.push(series.createPriceLine({price:item.price,color:style.color,lineWidth:style.lineWidth,lineStyle:style.lineStyle,axisLabelVisible:labelled,title:String(item.title||'')}));
+ }
+}
+window.setUserZones=function(rows){
+ if(!series)return;
+ for(const line of userZoneLines)series.removePriceLine(line);
+ userZoneLines=[];
+ if(!Array.isArray(rows))return;
+ for(const item of rows){
+   if(!item)continue;
+   const rawLow=Number(item.low), rawHigh=Number(item.high);
+   if(!Number.isFinite(rawLow)||!Number.isFinite(rawHigh))continue;
+   const kind=String(item.kind||'neutral');
+   const label=String(item.label||'');
+   const low=Math.min(rawLow,rawHigh), high=Math.max(rawLow,rawHigh);
+   let lowColor='#3b9eff', highColor='#3b9eff';
+   if(kind==='resistance'){lowColor='#ff5c6c';highColor='#ff5c6c';}
+   else if(kind==='both'){lowColor='#3b9eff';highColor='#ff5c6c';}
+   else if(kind==='neutral'){lowColor='#e6b957';highColor='#e6b957';}
+   userZoneLines.push(series.createPriceLine({price:high,color:highColor,lineWidth:1,lineStyle:LINE_STYLE.Dashed,axisLabelVisible:false,title:label}));
+   if(high>low)userZoneLines.push(series.createPriceLine({price:low,color:lowColor,lineWidth:1,lineStyle:LINE_STYLE.Dashed,axisLabelVisible:false,title:''}));
  }
 }
 window.setStructureMarkers=function(rows){
