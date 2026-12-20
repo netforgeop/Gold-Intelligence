@@ -13,6 +13,7 @@ from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from gold_intelligence.config import Settings
+from gold_intelligence.analysis.dashboard_service import DashboardAnalysis
 from gold_intelligence.market_data.models import Candle, MarketState, Tick, Timeframe
 from gold_intelligence.market_data.provider import MT5Provider
 from gold_intelligence.storage.sqlite_repository import SQLiteCandleRepository
@@ -97,6 +98,14 @@ class TradingDashboard(QMainWindow):
         self.tick_time = self._detail(panel_layout, "LAST TICK (UTC)", "—")
         self.candle_detail = self._detail(panel_layout, "CURRENT CANDLE", "Waiting for history")
         panel_layout.addWidget(self._divider())
+        analysis_header = QLabel("MULTI-TIMEFRAME ANALYSIS"); analysis_header.setObjectName("sectionTitle"); panel_layout.addWidget(analysis_header)
+        self.analysis_summary = QLabel("Waiting for source broker history"); self.analysis_summary.setObjectName("detailValue"); self.analysis_summary.setWordWrap(True); panel_layout.addWidget(self.analysis_summary)
+        self.analysis_freshness = QLabel("—"); self.analysis_freshness.setObjectName("muted"); self.analysis_freshness.setWordWrap(True); panel_layout.addWidget(self.analysis_freshness)
+        panel_layout.addWidget(self._divider())
+        scenarios_header = QLabel("SCENARIOS · ANALYTICAL ONLY"); scenarios_header.setObjectName("sectionTitle"); panel_layout.addWidget(scenarios_header)
+        self.scenario_summary = QLabel("Waiting for analysis"); self.scenario_summary.setObjectName("detailValue"); self.scenario_summary.setWordWrap(True); panel_layout.addWidget(self.scenario_summary)
+        self.scenario_evidence = QLabel("No analysis evidence yet"); self.scenario_evidence.setObjectName("muted"); self.scenario_evidence.setWordWrap(True); panel_layout.addWidget(self.scenario_evidence)
+        panel_layout.addWidget(self._divider())
         mkt = QLabel("SESSION"); mkt.setObjectName("sectionTitle"); panel_layout.addWidget(mkt)
         self.session_label = QLabel("Awaiting broker status"); self.session_label.setWordWrap(True); self.session_label.setObjectName("muted"); panel_layout.addWidget(self.session_label)
         note = QLabel("Prices and candles are sourced only from the connected MetaTrader 5 terminal. Historical data is not represented as a live quote."); note.setWordWrap(True); note.setObjectName("helpText"); panel_layout.addWidget(note)
@@ -142,6 +151,7 @@ class TradingDashboard(QMainWindow):
         self.worker.candle_update.connect(self._on_candle_update)
         self.worker.tick_ready.connect(self._on_tick)
         self.worker.status_changed.connect(self._on_status)
+        self.worker.analysis_ready.connect(self._on_analysis)
         self.worker.finished.connect(self.thread.quit)
         self.worker.timeframe_changed.connect(lambda tf: setattr(self, "current_timeframe", Timeframe(tf)))
         self.thread.start()
@@ -172,6 +182,41 @@ class TradingDashboard(QMainWindow):
     def _on_candle_update(self, candle: Candle, state: str) -> None:
         self._run_chart_js(f"window.updateCandle({json.dumps(self._serialize_candle(candle))},{json.dumps(state)})")
         self.candle_detail.setText(f"O {candle.open:.2f}   H {candle.high:.2f}\nL {candle.low:.2f}   C {candle.close:.2f}")
+
+    def _on_analysis(self, snapshot: DashboardAnalysis) -> None:
+        if not isinstance(snapshot, DashboardAnalysis):
+            return
+        report = snapshot.report
+        self.analysis_summary.setText(f"{report.summary.state.value} · evidence balance {report.summary.confluence_score:+.2f}")
+        lines = []
+        for item in report.timeframes:
+            close = f"{item.latest_close:.2f}" if item.latest_close is not None else "—"
+            lines.append(f"{item.timeframe.value}: {item.availability.value}/{item.freshness.value} · close {close}")
+        self.analysis_freshness.setText("\n".join(lines) + f"\nAs of {report.as_of.strftime('%Y-%m-%d %H:%M UTC')}")
+        scenario_lines = []
+        evidence_lines = []
+        for scenario in snapshot.scenarios:
+            entry = (f"{scenario.entry_reference.low:.2f}–{scenario.entry_reference.high:.2f}"
+                     if scenario.entry_reference else "not available")
+            stop = (f"{scenario.stop_loss_reference.low:.2f}–{scenario.stop_loss_reference.high:.2f}"
+                    if scenario.stop_loss_reference else "not available")
+            targets = ", ".join(f"{ref.low:.2f}–{ref.high:.2f}" for ref in scenario.target_references) or "none"
+            rr = f"{scenario.risk_reward:.2f}" if scenario.risk_reward is not None else "not calculated"
+            scenario_lines.append(f"{scenario.kind.value} · {scenario.status.value}\nEntry/watch: {entry} · SL: {stop} · TP: {targets} · planned R:R {rr}")
+            evidence_lines.append(f"{scenario.kind.value}: {scenario.rationale} Evidence {', '.join(scenario.supporting_evidence_ids) or 'none'}; conflicts {', '.join(scenario.conflicting_evidence_ids) or 'none'}. " + ("; ".join(scenario.failure_reasons) if scenario.failure_reasons else ""))
+        self.scenario_summary.setText("\n\n".join(scenario_lines) + "\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
+        self.scenario_evidence.setText("\n".join(evidence_lines))
+        chart_levels = []
+        for scenario in snapshot.scenarios:
+            if scenario.entry_reference:
+                chart_levels.append({"price": (scenario.entry_reference.low + scenario.entry_reference.high) / 2, "title": f"{scenario.kind.value} ENTRY/WATCH"})
+            if scenario.stop_loss_reference:
+                price = scenario.stop_loss_reference.high if scenario.direction.value == "BULLISH" else scenario.stop_loss_reference.low
+                chart_levels.append({"price": price, "title": f"{scenario.kind.value} INVALIDATION"})
+            if scenario.target_references:
+                ref = scenario.target_references[0]
+                chart_levels.append({"price": (ref.low + ref.high) / 2, "title": f"{scenario.kind.value} TARGET"})
+        self._run_chart_js(f"window.setAnalysisLevels({json.dumps(chart_levels)})")
 
     def _on_tick(self, tick: Tick, state: str) -> None:
         self.bid_label.value_label.setText(f"{tick.bid:.2f}")

@@ -8,7 +8,7 @@
 - `ui/worker.py` — QObject moved to a dedicated QThread. Connects/reconnects, fetches historical rates and ticks, assesses tick freshness, persists broker candle data and emits Qt signals. Poll interval is at least 1 second (dashboard default 2 seconds); tick live threshold defaults to 30 seconds.
 - `ui/main_window.py` — responsive dark PySide6 shell, timeframe controls, quote/status panels, QWebEngineView and QWebChannel.
 - `ui/chart.html` and `ui/assets/` — local TradingView Lightweight Charts build, historical setData and latest broker-bar updates, plus visible attribution/license.
-- `analysis/` — standalone deterministic calculations over normalized candles. Indicators, confirmed market structure, support/resistance, and rule-based supply/demand do not import PySide6, MT5 connection code, AI providers, or execution. Each analysis method accepts an explicit `as_of` time and excludes candles whose timeframe close is later. Detailed rules: [Stage C](analysis-market-structure.md), [Stage D](analysis-levels-zones.md), [Stage E](analysis-multi-timeframe.md), [Stage F](analysis-scenarios.md), and [Stage G](analysis-backtest.md).
+- `analysis/` — standalone deterministic calculations over normalized candles. Indicators, confirmed market structure, support/resistance, and rule-based supply/demand do not import PySide6, MT5 connection code, AI providers, or execution. Each analysis method accepts an explicit `as_of` time and excludes candles whose timeframe close is later. Detailed rules: [Stage C](analysis-market-structure.md), [Stage D](analysis-levels-zones.md), [Stage E](analysis-multi-timeframe.md), [Stage F](analysis-scenarios.md), [Stage G](analysis-backtest.md), and [dashboard analysis](dashboard-analysis.md).
 
 ## Data flow
 
