@@ -28,6 +28,8 @@ from .scenarios import (
     MarketScenario, PriceReference, ScenarioConfig, ScenarioKind, ScenarioStatus,
     generate_scenarios,
 )
+from .backtest import BacktestConfig, walk_forward_validate
+from .backtest_models import BacktestReport, HypotheticalTrade, PerformanceMetrics, SimulatedOutcome
 
 __all__ = [
     "IndicatorSeries", "calculate_ema", "calculate_rsi", "calculate_atr",
@@ -40,5 +42,6 @@ __all__ = [
     "EvidenceConflict", "EvidenceItem", "Freshness", "Momentum", "MultiTimeframeReport",
     "MultiTimeframeSummary", "SummaryState", "TimeframeAnalysis", "MarketScenario",
     "PriceReference", "ScenarioConfig", "ScenarioKind", "ScenarioStatus",
-    "generate_scenarios",
+    "generate_scenarios", "BacktestConfig", "walk_forward_validate", "BacktestReport",
+    "HypotheticalTrade", "PerformanceMetrics", "SimulatedOutcome",
 ]
