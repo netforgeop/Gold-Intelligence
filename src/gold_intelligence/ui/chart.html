@@ -2,13 +2,20 @@
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 html,body,#chart{height:100%;width:100%;margin:0;background:#0b1118;color:#8c9aaa;font-family:Arial,sans-serif;overflow:hidden}
-#chart{min-height:280px}.watermark{position:absolute;left:16px;top:12px;color:#64748b;font-size:12px;pointer-events:none;z-index:2}.attribution{position:absolute;right:12px;bottom:8px;z-index:3;color:#64748b;font-size:10px;background:#0b1118cc;padding:3px 6px;border-radius:4px}.attribution a{color:#94a3b8;text-decoration:none}
+#chart{min-height:280px}.watermark{position:absolute;left:16px;top:12px;color:#64748b;font-size:12px;pointer-events:none;z-index:2}.legend{position:absolute;right:150px;top:12px;color:#94a3b8;font-size:11px;pointer-events:none;z-index:2}.legend span{margin-left:10px}.attribution{position:absolute;right:12px;bottom:8px;z-index:3;color:#64748b;font-size:10px;background:#0b1118cc;padding:3px 6px;border-radius:4px}.attribution a{color:#94a3b8;text-decoration:none}
 </style>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script src="assets/lightweight-charts.standalone.production.js"></script></head>
-<body><div class="watermark" id="chartState">Waiting for broker history</div><div id="chart"></div><div class="attribution">Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></div>
+<body>
+<div class="watermark" id="chartState">Waiting for broker history</div>
+<div class="legend" id="legend"></div>
+<div id="chart"></div>
+<div class="attribution">Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></div>
 <script>
-let chart, series, bridge, analysisLines=[];
+let chart, series, bridge, analysisLines=[], emaSeries={}, markersPlugin=null, structureMarkers=[], candleTimes=new Set();
+const EMA_COLORS={EMA20:'#f0c466',EMA50:'#58a6ff',EMA100:'#b78bfa',EMA200:'#ff9f43'};
+const LINE_STYLE=(LightweightCharts && LightweightCharts.LineStyle) ? LightweightCharts.LineStyle : {Solid:0,Dotted:1,Dashed:2,LargeDashed:3,SparseDotted:4};
+
 function init(){
  chart=LightweightCharts.createChart(document.getElementById('chart'),{layout:{background:{color:'#0b1118'},textColor:'#a7b2c0'},grid:{vertLines:{color:'#17212c'},horzLines:{color:'#17212c'}},rightPriceScale:{borderColor:'#263342'},timeScale:{borderColor:'#263342',timeVisible:true,secondsVisible:false},crosshair:{mode:LightweightCharts.CrosshairMode.Normal},handleScroll:true,handleScale:true});
  series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#21c58b',downColor:'#ff5c6c',borderUpColor:'#21c58b',borderDownColor:'#ff5c6c',wickUpColor:'#21c58b',wickDownColor:'#ff5c6c'});
@@ -16,8 +23,89 @@ function init(){
  new ResizeObserver(entries=>{const r=entries[0].contentRect;chart.applyOptions({width:r.width,height:r.height});}).observe(document.getElementById('chart'));
 }
 function toSeconds(iso){return Math.floor(new Date(iso).getTime()/1000)}
-window.setCandles=function(rows,state){if(!series)return;const clean=rows.map(x=>({time:toSeconds(x.timestamp),open:x.open,high:x.high,low:x.low,close:x.close})).sort((a,b)=>a.time-b.time);let unique=[];for(const row of clean){if(unique.length&&unique[unique.length-1].time===row.time)unique[unique.length-1]=row;else unique.push(row);}series.setData(unique);document.getElementById('chartState').textContent=(state==='HISTORICAL'?'HISTORICAL · BROKER DATA':state+' · BROKER DATA');}
-window.updateCandle=function(row,state){if(!series)return;series.update({time:toSeconds(row.timestamp),open:row.open,high:row.high,low:row.low,close:row.close});document.getElementById('chartState').textContent=state==='LIVE'?'LIVE · MT5 TICK / BROKER BAR':state+' · BROKER DATA';}
-window.setAnalysisLevels=function(rows){if(!series)return;for(const line of analysisLines)series.removePriceLine(line);analysisLines=[];for(const item of rows){if(!Number.isFinite(item.price))continue;analysisLines.push(series.createPriceLine({price:item.price,color:item.title.includes('INVALIDATION')?'#ff6b78':item.title.includes('TARGET')?'#45c995':'#e6b957',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:item.title}));}}\nwindow.setChartState=function(text){document.getElementById('chartState').textContent=text;}
+window.setCandles=function(rows,state){
+ if(!series)return;
+ const clean=rows.map(x=>({time:toSeconds(x.timestamp),open:x.open,high:x.high,low:x.low,close:x.close})).filter(x=>Number.isFinite(x.time)&&Number.isFinite(x.open)&&Number.isFinite(x.high)&&Number.isFinite(x.low)&&Number.isFinite(x.close)).sort((a,b)=>a.time-b.time);
+ let unique=[];for(const row of clean){if(unique.length&&unique[unique.length-1].time===row.time)unique[unique.length-1]=row;else unique.push(row);}
+ candleTimes=new Set(unique.map(row=>row.time));
+ series.setData(unique);
+ document.getElementById('chartState').textContent=(state==='HISTORICAL'?'HISTORICAL · BROKER DATA':state+' · BROKER DATA');
+}
+window.updateCandle=function(row,state){
+ if(!series)return;
+ const time=toSeconds(row.timestamp);
+ if(!Number.isFinite(time))return;
+ candleTimes.add(time);
+ series.update({time:time,open:row.open,high:row.high,low:row.low,close:row.close});
+ document.getElementById('chartState').textContent=state==='LIVE'?'LIVE · MT5 TICK / BROKER BAR':state+' · BROKER DATA';
+}
+window.setEmaSeries=function(payload){
+ if(!chart)return;
+ const names=Object.keys(EMA_COLORS);
+ const legend=document.getElementById('legend');
+ const shown=[];
+ for(const name of names){
+   const rows=(payload&&Array.isArray(payload[name]))?payload[name]:[];
+   const points=rows.map(p=>({time:toSeconds(p.timestamp),value:p.value})).filter(p=>Number.isFinite(p.time)&&Number.isFinite(p.value)&&(candleTimes.size===0||candleTimes.has(p.time))).sort((a,b)=>a.time-b.time);
+   if(!points.length){
+     if(emaSeries[name])emaSeries[name].setData([]);
+     continue;
+   }
+   if(!emaSeries[name]){
+     emaSeries[name]=chart.addSeries(LightweightCharts.LineSeries,{color:EMA_COLORS[name],lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+   }
+   emaSeries[name].setData(points);
+   shown.push(name);
+ }
+ if(legend){
+   legend.innerHTML=shown.map(name=>'<span style="color:'+EMA_COLORS[name]+'">'+name+'</span>').join('');
+ }
+}
+function levelStyle(item){
+ const kind=item.kind||'';
+ if(kind==='support')return{color:'#25c2a0',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ if(kind==='resistance')return{color:'#ff7a59',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ if(kind==='zone_confirmed_demand')return{color:'#3fb950',lineStyle:LINE_STYLE.LargeDashed,lineWidth:1};
+ if(kind==='zone_confirmed_supply')return{color:'#f85149',lineStyle:LINE_STYLE.LargeDashed,lineWidth:1};
+ if(kind==='zone_developing')return{color:'#b59b56',lineStyle:LINE_STYLE.Dotted,lineWidth:1};
+ if(kind==='scenario_stop')return{color:'#ff6b78',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ if(kind==='scenario_target')return{color:'#45c995',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ if(kind==='scenario_entry')return{color:'#e6b957',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ const title=String(item.title||'');
+ if(title.includes('INVALIDATION'))return{color:'#ff6b78',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ if(title.includes('TARGET'))return{color:'#45c995',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+ return{color:'#e6b957',lineStyle:LINE_STYLE.Dashed,lineWidth:1};
+}
+window.setAnalysisLevels=function(rows){
+ if(!series)return;
+ for(const line of analysisLines)series.removePriceLine(line);
+ analysisLines=[];
+ if(!Array.isArray(rows))return;
+ for(const item of rows){
+   if(!item||!Number.isFinite(item.price))continue;
+   const style=levelStyle(item);
+   const labelled=String(item.kind||'').startsWith('scenario_');
+   analysisLines.push(series.createPriceLine({price:item.price,color:style.color,lineWidth:style.lineWidth,lineStyle:style.lineStyle,axisLabelVisible:labelled,title:String(item.title||'')}));
+ }
+}
+window.setStructureMarkers=function(rows){
+ if(!series)return;
+ const prepared=[];
+ if(Array.isArray(rows)){
+   for(const row of rows){
+     if(!row)continue;
+     const time=toSeconds(row.timestamp);
+     if(!Number.isFinite(time))continue;
+     if(candleTimes.size>0&&!candleTimes.has(time))continue;
+     prepared.push({time:time,position:row.position||'aboveBar',color:row.color||'#a7b2c0',shape:row.shape||'circle',text:String(row.text||'')});
+   }
+ }
+ prepared.sort((a,b)=>a.time-b.time);
+ structureMarkers=prepared;
+ if(markersPlugin&&markersPlugin.setMarkers){markersPlugin.setMarkers(prepared);return;}
+ if(LightweightCharts.createSeriesMarkers){markersPlugin=LightweightCharts.createSeriesMarkers(series,prepared);return;}
+ if(series.setMarkers){series.setMarkers(prepared);}
+}
+window.setChartState=function(text){const el=document.getElementById('chartState');if(el)el.textContent=text;}
 window.addEventListener('DOMContentLoaded',init);
 </script></body></html>

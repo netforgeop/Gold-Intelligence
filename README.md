@@ -1,6 +1,6 @@
 # Gold Intelligence
 
-Read-only XAUUSD analysis desktop application. It includes deterministic indicators and market structure, multi-timeframe evidence, conditional analytical scenarios, a hypothetical walk-forward evaluation engine, a dark PySide6 dashboard, and opt-in cloud AI/news adapters. It never places or modifies trades.
+Read-only XAUUSD analysis desktop application. It includes deterministic indicators and market structure, multi-timeframe evidence, conditional analytical scenarios, a hypothetical walk-forward evaluation engine, a dark PySide6 dashboard with a scrollable analysis panel and chart overlays, and opt-in cloud AI/news adapters. It never places or modifies trades.
 
 ## Setup (Windows / MetaTrader 5)
 
@@ -24,13 +24,13 @@ After editable installation, `gold-intelligence` is an equivalent entry point. T
 - Stage E independently analyzes M1/M5/M15/M30/H1/H4/D1 at an explicit UTC cut; unfinished bars are excluded. Missing/stale/invalid states and conflicting evidence are preserved. The weighted evidence balance is not a probability.
 - Stage F emits conditional bullish/bearish/range scenarios with evidence, source-derived references, status, failure reasons and no execution.
 - Stage G evaluates scenarios chronologically after a configured OOS split with explicit positive spread, optional transaction costs, conservative intrabar assumptions, performance metrics and insufficient-sample warnings. It is hypothetical price-unit analysis, not account-return evidence.
-- The dashboard retains MT5/SQLite/timeframe behavior and runs provider and analysis work in its worker thread. Chart and analysis prices are sourced from broker history. Analysis timeframes not present in cache are explicitly unavailable; there is no hidden timeframe substitution.
+- The dashboard retains MT5/SQLite/timeframe behavior and runs provider, analysis and dashboard backtesting work in its worker thread. The scrollable right panel shows market details, multi-timeframe analysis, scenarios, indicators (EMA20/50/100/200, RSI, ATR), market structure (HH/HL/LH/LL/EQH/EQL, BOS/CHoCH), support/resistance, supply/demand and hypothetical backtesting for the selected timeframe. The chart renders broker candles with EMA overlays, nearest confirmed support/resistance and supply/demand zone lines, recent confirmed BOS/CHoCH markers and scenario entry/invalidation/target lines; developing zones are dotted and labeled UNCONFIRMED. Chart and analysis prices are sourced from broker history. Analysis timeframes not present in cache are explicitly unavailable; there is no hidden timeframe substitution. A `None` evidence balance is shown as unavailable, and missing or stale states are preserved in the panel.
 - Cloud narrative and economic calendar are optional; configure `GOLD_AI_API_KEY`, `GOLD_AI_ENDPOINT`, `GOLD_AI_MODEL`, and/or `FINNHUB_API_KEY` as documented in [optional services](docs/optional-services.md). No credentials are required for core operation and none should be committed. Optional services are not invoked automatically by the dashboard.
 
 See the [architecture index](docs/architecture.md), [backtest assumptions](docs/analysis-backtest.md), and [dashboard integration notes](docs/dashboard-analysis.md).
 
 ## Tests and verification notes
 
-Run `python -m pytest`. The tests use deterministic synthetic candles and mocked network responses. Qt tests require a working PySide6 runtime and are skipped if it is unavailable. No live AI/news credentials, MT5 terminal, profitability, or Windows end-to-end run are claimed by the automated test suite.
+Run `python -m pytest`. The tests use deterministic synthetic candles and mocked network responses. Dashboard tests cover chart JavaScript initialization, candle rendering, price-line/EMA/marker updates, scrollable panel layout, every timeframe button, all analysis sections, unavailable/None-score snapshots, missing/stale timeframes and worker-thread responsiveness. Qt tests require a working PySide6 and Qt WebEngine runtime and are skipped if Qt is unavailable. No live AI/news credentials, MT5 terminal, profitability, or Windows end-to-end run are claimed by the automated test suite.
 
 The chart bundles TradingView Lightweight Charts 5.4.0 locally and includes visible attribution and its Apache 2.0 license notice. See `src/gold_intelligence/ui/assets/`.

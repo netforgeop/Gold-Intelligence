@@ -1,5 +1,37 @@
 # Dashboard analysis integration
 
-The existing dark PySide6 dashboard remains read-only and retains the Lightweight Charts/QWebChannel bridge, timeframe controls, SQLite cache, and MT5 provider. `MarketWorker` now builds a broker-candle snapshot and runs Stage E and F calculations on its existing QThread; Qt receives immutable report/scenario objects via a signal. Missing timeframe caches remain explicitly missing rather than being fabricated, substituted, or resampled. The right panel shows each expected timeframe's availability/freshness and observed close, the non-probability evidence balance, scenario status, entry/watch reference, invalidation, targets, planned R:R, timestamps, evidence identifiers, conflicts, and failure reasons. Available source-derived entry/stop/target references are drawn as distinct horizontal chart lines and are cleared/replaced on each analysis update.
+## Layout
 
-Prices and levels are derived only from broker candles. Historical chart prices remain labeled historical; the panel disclaims scenarios as analytical-only. Worker/provider/repository/analysis work stays off the GUI thread. Dashboard unit tests require PySide6 and are skipped where Qt is not installed; the pure analysis adapter has independent tests.
+The dark PySide6 dashboard is read-only. It keeps the Lightweight Charts/QWebChannel bridge, timeframe controls, SQLite cache, and MT5 provider. The right information panel is a vertical `QScrollArea` so every section stays readable on 125% and 150% Windows display scaling without clipping. Sections are:
+
+- **Market details** — data state, timeframe, last tick (UTC), current candle, session.
+- **Multi-timeframe analysis** — summary state, evidence balance (shown as `unavailable` when the score is `None`), each expected timeframe's availability/freshness/closed candle count/latest close, as-of timestamp, and summary explanation. States include MISSING, PARTIAL, STALE, INSUFFICIENT, MIXED, and feed DISCONNECTED.
+- **Scenarios** — bullish/bearish/range scenario status, decision timeframe, entry/watch, invalidation, targets, planned R:R, evidence identifiers, conflicts and failure reasons. Analytical only.
+- **Technical indicators** — EMA20/50/100/200, Wilder RSI(14) and ATR(14) for the selected timeframe, taken from the existing `analysis` report. Warm-up values display `unavailable (warm-up)`; missing/invalid timeframes display an explicit unavailable reason.
+- **Market structure** — structure bias, confirmed swing counts for HH, HL, LH, LL, EQH, EQL, recent confirmed swings, BOS/CHoCH counts and recent confirmed break events, plus a separate count of unconfirmed potential swings that are excluded from bias and breaks.
+- **Support & resistance** — confirmed supports and resistances with touch counts and strength scores; warnings when no level qualifies.
+- **Supply & demand** — confirmed zones with direction, price range, freshness, retest count and invalidation time; developing zones are listed separately and labeled `DEVELOPING (UNCONFIRMED)` and are never asserted as confirmed.
+- **Backtesting** — hypothetical walk-forward validation for the selected timeframe using the existing backtesting module. The dashboard scores at most the last 120 closed decision-timeframe bars after a fixed out-of-sample split, uses the latest broker tick spread as the explicit positive cost assumption, uses zero transaction cost, and reports signals evaluated, skipped signals, sample size, wins/losses/breakeven, win rate, expectancy, maximum drawdown, profit factor, net P&L, average planned R:R, recent hypothetical trades and warnings. If no broker spread or no closed history exists, the section shows an explicit unavailable reason instead of inventing values.
+
+## Chart integration
+
+`chart.html` contains a clean inline script that always parses. It initializes TradingView Lightweight Charts 5.4.0 locally, keeps the QWebChannel `marketBridge`, and renders source-backed overlays:
+
+- Candlesticks from the selected timeframe's broker history.
+- EMA20/50/100/200 line overlays computed with the existing `calculate_ema` indicator module over closed candles only.
+- Nearest confirmed support/resistance levels as dashed price lines (the scrollable panel lists all confirmed levels).
+- Nearest active confirmed supply/demand zone boundaries, labeled `(CONFIRMED)`; any displayed developing zone uses a dotted, dimmed style and an `(UNCONFIRMED)` label.
+- Recent confirmed BOS/CHoCH markers only; unconfirmed potential swings are never drawn as confirmed events.
+- Scenario entry/watch, invalidation and target price lines when the scenario provides source-derived references.
+
+Overlays are cleared immediately on timeframe change and replaced by the next analysis snapshot for the selected timeframe. Snapshots whose decision timeframe does not match the visible chart are ignored, so stale overlays cannot be applied to new candles. Developing/unconfirmed evidence is visually distinct and never labeled confirmed.
+
+## Missing, stale and invalid data
+
+Missing timeframe caches remain explicitly MISSING with zero candles and no price; nothing is fabricated, substituted or resampled. Stale data stays visible with STALE freshness and is excluded from active confluence. When the summary score is `None`, the panel shows `evidence balance unavailable`; every panel handler is guarded so an unavailable or malformed snapshot shows an `Analysis unavailable` message and later valid snapshots still update the dashboard.
+
+## Threading and persistence
+
+Provider polling, SQLite writes, snapshot analysis, scenario generation, EMA overlay building and walk-forward backtesting stay on the existing `MarketWorker` QThread. The dashboard backtest is cached by selected timeframe, cached-candle positions and observed spread, so it is recomputed only when one of those changes rather than on every poll. The GUI thread only formats immutable report/scenario objects into labels and sends chart JavaScript. SQLite persistence and all existing analysis algorithms are unchanged.
+
+Prices and levels are derived only from broker candles. Historical chart prices remain labeled historical; the panel disclaims scenarios and backtests as analytical-only/hypothetical. Dashboard regression tests require PySide6 and Qt WebEngine and are skipped only where Qt is not installed.

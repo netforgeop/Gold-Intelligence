@@ -1,11 +1,14 @@
 """MT5 polling worker. All provider, persistence, and analytical work runs in its QThread."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
-from gold_intelligence.analysis.dashboard_service import analyze_dashboard_snapshot
+from gold_intelligence.analysis.dashboard_service import (
+    analyze_dashboard_snapshot, run_dashboard_backtest,
+)
 from gold_intelligence.analysis.multi_timeframe import MultiTimeframeConfig
 from gold_intelligence.analysis.scenarios import ScenarioConfig
 from gold_intelligence.market_data.models import Candle, MarketState, Timeframe, Tick
@@ -36,6 +39,10 @@ class MarketWorker(QObject):
         self._timer: QTimer | None = None
         self._stopping = False
         self._analysis_config = MultiTimeframeConfig()
+        self._last_spread: float | None = None
+        self._backtest_cache_key: tuple | None = None
+        self._backtest_report = None
+        self._backtest_note: str | None = None
 
     @Slot()
     def start(self) -> None:
@@ -70,6 +77,8 @@ class MarketWorker(QObject):
                 self.status_changed.emit(MarketState.HISTORICAL.value, "MT5 connected; loading broker history")
                 self._load_history()
             tick = self.provider.get_tick(self.symbol)
+            spread = tick.ask - tick.bid
+            self._last_spread = spread if spread > 0 else None
             age = max(0.0, (datetime.now(timezone.utc) - tick.source_timestamp).total_seconds())
             state = MarketState.LIVE if age <= self.stale_after_seconds else MarketState.DELAYED
             detail = "Fresh broker tick" if state is MarketState.LIVE else f"Last broker tick {int(age)}s old; market may be closed"
@@ -123,11 +132,41 @@ class MarketWorker(QObject):
             except Exception:
                 data[timeframe] = []
         try:
+            scenario_config = ScenarioConfig(self.timeframe)
             snapshot = analyze_dashboard_snapshot(
                 data, symbol=self.symbol, as_of=datetime.now(timezone.utc),
                 analysis_config=self._analysis_config,
-                scenario_config=ScenarioConfig(self.timeframe),
+                scenario_config=scenario_config,
+                include_backtest=False,
             )
+            snapshot = self._attach_backtest(snapshot, data, scenario_config)
             self.analysis_ready.emit(snapshot)
         except Exception as exc:
             self.status_changed.emit(MarketState.HISTORICAL.value, f"Analysis unavailable: {exc}")
+
+    def _attach_backtest(self, snapshot, data, scenario_config: ScenarioConfig):
+        spread_key = None if self._last_spread is None else round(self._last_spread, 8)
+        key = (
+            self.timeframe.value,
+            tuple(
+                (
+                    timeframe.value,
+                    len(data.get(timeframe, ())),
+                    data[timeframe][-1].timestamp.isoformat() if data.get(timeframe) else None,
+                )
+                for timeframe in self._analysis_config.timeframes
+            ),
+            spread_key,
+        )
+        if key != self._backtest_cache_key:
+            report, note = run_dashboard_backtest(
+                data, symbol=self.symbol, as_of=snapshot.report.as_of,
+                scenario_config=scenario_config, spread_price_units=self._last_spread,
+            )
+            self._backtest_cache_key = key
+            self._backtest_report = report
+            self._backtest_note = note
+        return replace(
+            snapshot, backtest=self._backtest_report, backtest_note=self._backtest_note,
+            backtest_spread_price_units=self._last_spread,
+        )

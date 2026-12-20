@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
+                               QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -35,6 +36,7 @@ class TradingDashboard(QMainWindow):
         super().__init__()
         self.setWindowTitle("Gold Intelligence | XAUUSD")
         self.resize(1440, 900)
+        self.setMinimumSize(1024, 640)
         settings = Settings.from_env()
         self.repository = repository or SQLiteCandleRepository(settings.database_path)
         self.provider = provider or MT5Provider(settings.mt5_terminal_path)
@@ -78,7 +80,7 @@ class TradingDashboard(QMainWindow):
         controls.addStretch()
         self.chart_status = QLabel("MT5 HISTORY · DISCONNECTED · M1"); self.chart_status.setObjectName("muted"); controls.addWidget(self.chart_status)
         chart_layout.addLayout(controls)
-        self.chart = QWebEngineView(); self.chart.setObjectName("chartView"); self.chart.setMinimumHeight(360)
+        self.chart = QWebEngineView(); self.chart.setObjectName("chartView"); self.chart.setMinimumHeight(300); self.chart.setMinimumWidth(300)
         self._chart_loaded = False
         self._pending_js: list[str] = []
         self.chart.loadFinished.connect(self._on_chart_loaded)
@@ -90,26 +92,61 @@ class TradingDashboard(QMainWindow):
         center_layout.addWidget(chart_area, 1)
         shell.addWidget(center, 1)
 
-        panel = QFrame(); panel.setObjectName("rightPanel"); panel.setFixedWidth(270)
-        panel_layout = QVBoxLayout(panel); panel_layout.setContentsMargins(20, 24, 18, 20); panel_layout.setSpacing(18)
+        self.panel_scroll = QScrollArea()
+        self.panel_scroll.setObjectName("rightPanelScroll")
+        self.panel_scroll.setWidgetResizable(True)
+        self.panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.panel_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.panel_scroll.setFixedWidth(360)
+        panel = QFrame(); panel.setObjectName("rightPanel"); panel.setMinimumWidth(340)
+        panel_layout = QVBoxLayout(panel); panel_layout.setContentsMargins(18, 22, 16, 24); panel_layout.setSpacing(10)
+        self.panel_content = panel
+
         panel_title = QLabel("MARKET DETAILS"); panel_title.setObjectName("sectionTitle"); panel_layout.addWidget(panel_title)
         self.market_state = self._detail(panel_layout, "DATA STATE", "DISCONNECTED")
         self.timeframe_detail = self._detail(panel_layout, "TIMEFRAME", "M1")
         self.tick_time = self._detail(panel_layout, "LAST TICK (UTC)", "—")
         self.candle_detail = self._detail(panel_layout, "CURRENT CANDLE", "Waiting for history")
         panel_layout.addWidget(self._divider())
-        analysis_header = QLabel("MULTI-TIMEFRAME ANALYSIS"); analysis_header.setObjectName("sectionTitle"); panel_layout.addWidget(analysis_header)
-        self.analysis_summary = QLabel("Waiting for source broker history"); self.analysis_summary.setObjectName("detailValue"); self.analysis_summary.setWordWrap(True); panel_layout.addWidget(self.analysis_summary)
-        self.analysis_freshness = QLabel("—"); self.analysis_freshness.setObjectName("muted"); self.analysis_freshness.setWordWrap(True); panel_layout.addWidget(self.analysis_freshness)
+
+        self._section(panel_layout, "MULTI-TIMEFRAME ANALYSIS")
+        self.analysis_summary = self._panel_label(panel_layout, "Waiting for source broker history", "detailValue")
+        self.analysis_freshness = self._panel_label(panel_layout, "—", "muted")
+        self.analysis_explanation = self._panel_label(panel_layout, "Waiting for source broker history", "muted")
         panel_layout.addWidget(self._divider())
-        scenarios_header = QLabel("SCENARIOS · ANALYTICAL ONLY"); scenarios_header.setObjectName("sectionTitle"); panel_layout.addWidget(scenarios_header)
-        self.scenario_summary = QLabel("Waiting for analysis"); self.scenario_summary.setObjectName("detailValue"); self.scenario_summary.setWordWrap(True); panel_layout.addWidget(self.scenario_summary)
-        self.scenario_evidence = QLabel("No analysis evidence yet"); self.scenario_evidence.setObjectName("muted"); self.scenario_evidence.setWordWrap(True); panel_layout.addWidget(self.scenario_evidence)
+
+        self._section(panel_layout, "SCENARIOS · ANALYTICAL ONLY")
+        self.scenario_summary = self._panel_label(panel_layout, "Waiting for analysis", "detailValue")
+        self.scenario_evidence = self._panel_label(panel_layout, "No analysis evidence yet", "muted")
         panel_layout.addWidget(self._divider())
-        mkt = QLabel("SESSION"); mkt.setObjectName("sectionTitle"); panel_layout.addWidget(mkt)
-        self.session_label = QLabel("Awaiting broker status"); self.session_label.setWordWrap(True); self.session_label.setObjectName("muted"); panel_layout.addWidget(self.session_label)
-        note = QLabel("Prices and candles are sourced only from the connected MetaTrader 5 terminal. Historical data is not represented as a live quote."); note.setWordWrap(True); note.setObjectName("helpText"); panel_layout.addWidget(note)
-        panel_layout.addStretch(); shell.addWidget(panel)
+
+        self._section(panel_layout, "TECHNICAL INDICATORS")
+        self.indicator_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
+        self._section(panel_layout, "MARKET STRUCTURE")
+        self.structure_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
+        self._section(panel_layout, "SUPPORT & RESISTANCE")
+        self.levels_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
+        self._section(panel_layout, "SUPPLY & DEMAND")
+        self.zones_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
+        self._section(panel_layout, "BACKTESTING · HYPOTHETICAL")
+        self.backtest_panel = self._panel_label(panel_layout, "Waiting for analysis", "panelText")
+        panel_layout.addWidget(self._divider())
+
+        self._section(panel_layout, "SESSION")
+        self.session_label = self._panel_label(panel_layout, "Awaiting broker status", "muted")
+        note = self._panel_label(panel_layout,
+            "Prices and candles are sourced only from the connected MetaTrader 5 terminal. Historical data is not represented as a live quote.", "helpText")
+        panel_layout.addStretch(1)
+        self.panel_scroll.setWidget(panel)
+        shell.addWidget(self.panel_scroll)
 
         status = QFrame(); status.setObjectName("statusBar"); status.setFixedHeight(34)
         self.status_text = QLabel("●  DISCONNECTED  ·  Connecting to broker…"); self.status_text.setObjectName("statusText")
@@ -124,7 +161,11 @@ class TradingDashboard(QMainWindow):
             QFrame#header{background:#101821;border-bottom:1px solid #1e2a36} QLabel#symbolTitle{font-size:21px;font-weight:700;color:#f3f6fa} QLabel#muted{color:#8190a2} QLabel#sectionTitle{font-size:11px;letter-spacing:1.1px;font-weight:700;color:#8d9aab}
             QPushButton#timeframe{background:transparent;color:#8492a3;border:0;padding:7px 10px;border-radius:6px;font-weight:600} QPushButton#timeframe:checked{background:#1d2a38;color:#f0c466}
             QWebEngineView#chartView{background:#0b1118;border:1px solid #1c2935;border-radius:7px}
-            QFrame#rightPanel{background:#101821;border-left:1px solid #1d2935} QLabel#detailValue{font-size:15px;font-weight:600;color:#e3eaf2} QLabel#detailLabel{font-size:10px;color:#78899c;letter-spacing:.8px} QLabel#helpText{font-size:11px;line-height:1.4;color:#647487} QFrame#divider{background:#24313e;max-height:1px}
+            QScrollArea#rightPanelScroll{background:#101821;border:0;border-left:1px solid #1d2935}
+            QScrollArea#rightPanelScroll > QWidget > QWidget{background:#101821}
+            QFrame#rightPanel{background:#101821}
+            QLabel#detailValue{font-size:15px;font-weight:600;color:#e3eaf2} QLabel#detailLabel{font-size:10px;color:#78899c;letter-spacing:.8px} QLabel#panelText{font-size:12px;color:#c6d2e0} QLabel#helpText{font-size:11px;line-height:1.4;color:#647487} QFrame#divider{background:#24313e;max-height:1px;min-height:1px}
+            QScrollBar:vertical{background:#101821;width:10px;margin:0} QScrollBar::handle:vertical{background:#2a3a4d;border-radius:5px;min-height:28px} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0} QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:#101821}
             QFrame#statusBar{background:#0e151e;border-top:1px solid #1d2935} QLabel#statusText{font-size:11px;color:#a2afbd}
         """)
 
@@ -137,6 +178,16 @@ class TradingDashboard(QMainWindow):
         label_widget = QLabel(label); label_widget.setObjectName("detailLabel"); value_widget = QLabel(value); value_widget.setObjectName("detailValue"); value_widget.setWordWrap(True)
         layout.addWidget(label_widget); layout.addWidget(value_widget); setattr(self, label.lower().replace(" ", "_").replace("(", "").replace(")", ""), value_widget)
         return value_widget
+
+    def _section(self, layout, text: str) -> QLabel:
+        label = QLabel(text); label.setObjectName("sectionTitle"); layout.addWidget(label); return label
+
+    def _panel_label(self, layout, text: str, object_name: str) -> QLabel:
+        label = QLabel(text); label.setObjectName(object_name); label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        layout.addWidget(label)
+        return label
 
     @staticmethod
     def _divider() -> QFrame:
@@ -156,6 +207,9 @@ class TradingDashboard(QMainWindow):
         self.worker.timeframe_changed.connect(lambda tf: setattr(self, "current_timeframe", Timeframe(tf)))
         self.thread.start()
 
+    def _clear_chart_overlays(self) -> None:
+        self._run_chart_js("window.setEmaSeries({});window.setAnalysisLevels([]);window.setStructureMarkers([]);")
+
     def _choose_timeframe(self, value: str) -> None:
         try: tf = Timeframe(value)
         except ValueError: return
@@ -163,6 +217,7 @@ class TradingDashboard(QMainWindow):
         self.timeframe_detail.setText(tf.value)
         for key, button in self.tf_buttons.items(): button.setChecked(key is tf)
         self._update_chart_status()
+        self._clear_chart_overlays()
         self._invoke_worker_timeframe(value)
 
     def _invoke_worker_timeframe(self, value: str) -> None:
@@ -183,16 +238,57 @@ class TradingDashboard(QMainWindow):
         self._run_chart_js(f"window.updateCandle({json.dumps(self._serialize_candle(candle))},{json.dumps(state)})")
         self.candle_detail.setText(f"O {candle.open:.2f}   H {candle.high:.2f}\nL {candle.low:.2f}   C {candle.close:.2f}")
 
+    @staticmethod
+    def _timeframe_item(report, timeframe: Timeframe):
+        return next((item for item in report.timeframes if item.timeframe is timeframe), None)
+
+    @staticmethod
+    def _score_text(score: float | None) -> str:
+        if score is None or not math.isfinite(score):
+            return "unavailable"
+        return f"{score:+.2f}"
+
+    def _set_analysis_unavailable(self, message: str) -> None:
+        self.analysis_summary.setText(message)
+        self.analysis_freshness.setText("—")
+        self.analysis_explanation.setText("No timeframe data is fabricated or substituted.")
+        self.scenario_summary.setText("Scenarios unavailable.\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
+        self.scenario_evidence.setText(message)
+        for label in (self.indicator_panel, self.structure_panel, self.levels_panel,
+                      self.zones_panel, self.backtest_panel):
+            label.setText(message)
+        self._clear_chart_overlays()
+
     def _on_analysis(self, snapshot: DashboardAnalysis) -> None:
-        if not isinstance(snapshot, DashboardAnalysis):
-            return
+        try:
+            if not isinstance(snapshot, DashboardAnalysis):
+                self._set_analysis_unavailable("Analysis unavailable: no valid snapshot was received.")
+                return
+            if snapshot.decision_timeframe is not self.current_timeframe:
+                return
+            self._apply_analysis(snapshot)
+        except Exception as exc:
+            self._set_analysis_unavailable(f"Analysis unavailable: {exc}")
+
+    def _apply_analysis(self, snapshot: DashboardAnalysis) -> None:
         report = snapshot.report
-        self.analysis_summary.setText(f"{report.summary.state.value} · evidence balance {report.summary.confluence_score:+.2f}")
+        summary = report.summary
+        self.analysis_summary.setText(
+            f"{summary.state.value} · evidence balance {self._score_text(summary.confluence_score)}"
+        )
         lines = []
         for item in report.timeframes:
             close = f"{item.latest_close:.2f}" if item.latest_close is not None else "—"
-            lines.append(f"{item.timeframe.value}: {item.availability.value}/{item.freshness.value} · close {close}")
-        self.analysis_freshness.setText("\n".join(lines) + f"\nAs of {report.as_of.strftime('%Y-%m-%d %H:%M UTC')}")
+            missing_note = " · no broker history" if item.availability.value == "MISSING" else ""
+            lines.append(
+                f"{item.timeframe.value}: {item.availability.value}/{item.freshness.value} "
+                f"· closed candles {item.candle_count} · close {close}{missing_note}"
+            )
+        self.analysis_freshness.setText(
+            "\n".join(lines) + f"\nAs of {report.as_of.strftime('%Y-%m-%d %H:%M UTC')}"
+        )
+        self.analysis_explanation.setText(summary.explanation)
+
         scenario_lines = []
         evidence_lines = []
         for scenario in snapshot.scenarios:
@@ -202,21 +298,276 @@ class TradingDashboard(QMainWindow):
                     if scenario.stop_loss_reference else "not available")
             targets = ", ".join(f"{ref.low:.2f}–{ref.high:.2f}" for ref in scenario.target_references) or "none"
             rr = f"{scenario.risk_reward:.2f}" if scenario.risk_reward is not None else "not calculated"
-            scenario_lines.append(f"{scenario.kind.value} · {scenario.status.value}\nEntry/watch: {entry} · SL: {stop} · TP: {targets} · planned R:R {rr}")
-            evidence_lines.append(f"{scenario.kind.value}: {scenario.rationale} Evidence {', '.join(scenario.supporting_evidence_ids) or 'none'}; conflicts {', '.join(scenario.conflicting_evidence_ids) or 'none'}. " + ("; ".join(scenario.failure_reasons) if scenario.failure_reasons else ""))
-        self.scenario_summary.setText("\n\n".join(scenario_lines) + "\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
-        self.scenario_evidence.setText("\n".join(evidence_lines))
-        chart_levels = []
+            scenario_lines.append(
+                f"{scenario.kind.value} · {scenario.status.value} · decision {scenario.decision_timeframe.value}\n"
+                f"Entry/watch: {entry}\nSL: {stop}\nTP: {targets}\nPlanned R:R: {rr}"
+            )
+            failure = ("; ".join(scenario.failure_reasons) + " ") if scenario.failure_reasons else ""
+            evidence_lines.append(
+                f"{scenario.kind.value}: {scenario.rationale} Evidence {', '.join(scenario.supporting_evidence_ids) or 'none'}; "
+                f"conflicts {', '.join(scenario.conflicting_evidence_ids) or 'none'}. {failure}".rstrip()
+            )
+        self.scenario_summary.setText(
+            "\n\n".join(scenario_lines)
+            + "\n\nAnalytical scenarios only; not a recommendation or trade instruction."
+        )
+        self.scenario_evidence.setText("\n\n".join(evidence_lines) or "No scenario evidence is available.")
+
+        timeframe = snapshot.decision_timeframe
+        item = self._timeframe_item(report, timeframe)
+        self.indicator_panel.setText(self._indicator_text(item, timeframe))
+        self.structure_panel.setText(self._structure_text(item, timeframe))
+        self.levels_panel.setText(self._levels_text(item, timeframe))
+        self.zones_panel.setText(self._zones_text(item, timeframe))
+        self.backtest_panel.setText(self._backtest_text(snapshot))
+
+        ema_payload = {
+            name: [{"timestamp": ts.isoformat(), "value": value} for ts, value in points]
+            for name, points in snapshot.ema_series
+        }
+        self._run_chart_js(
+            f"window.setEmaSeries({json.dumps(ema_payload)});"
+            f"window.setAnalysisLevels({json.dumps(self._chart_levels(snapshot, item))});"
+            f"window.setStructureMarkers({json.dumps(self._chart_markers(item))});"
+        )
+
+    def _indicator_text(self, item, timeframe: Timeframe) -> str:
+        if item is None:
+            return f"{timeframe.value}: no analysis entry for this timeframe.\nIndicators unavailable."
+        header = f"{timeframe.value} · {item.availability.value}/{item.freshness.value} · closed candles {item.candle_count}"
+        if item.availability.value in ("MISSING", "INVALID", "INSUFFICIENT"):
+            reason = "; ".join(item.warnings[:2]) if item.warnings else "No closed broker candles are available."
+            return f"{header}\nIndicators unavailable.\n{reason}"
+        lines = [header]
+        ema_map = dict(item.ema_values)
+        seen = set()
+        for name in ("EMA20", "EMA50", "EMA100", "EMA200"):
+            seen.add(name)
+            value = ema_map.get(name)
+            lines.append(f"{name}: {value:.2f}" if value is not None else f"{name}: unavailable (warm-up)")
+        for name, value in item.ema_values:
+            if name in seen:
+                continue
+            lines.append(f"{name}: {value:.2f}" if value is not None else f"{name}: unavailable (warm-up)")
+        lines.append(f"RSI(14): {item.rsi:.2f}" if item.rsi is not None else "RSI(14): unavailable (warm-up)")
+        lines.append(f"ATR(14): {item.atr:.2f}" if item.atr is not None else "ATR(14): unavailable (warm-up)")
+        if item.warnings:
+            lines.append("Warnings: " + " ".join(item.warnings[:2]))
+        return "\n".join(lines)
+
+    def _structure_text(self, item, timeframe: Timeframe) -> str:
+        if item is None:
+            return f"{timeframe.value}: no analysis entry for this timeframe.\nMarket structure unavailable."
+        if item.structure is None:
+            reason = "; ".join(item.warnings[:2]) if item.warnings else f"Availability {item.availability.value}."
+            return f"{timeframe.value} · {item.availability.value}/{item.freshness.value}\nMarket structure unavailable.\n{reason}"
+        structure = item.structure
+        labels = ("HH", "HL", "LH", "LL", "EQH", "EQL")
+        counts = {label: 0 for label in labels}
+        for swing in structure.confirmed_swings:
+            if swing.classification is not None and swing.classification.value in counts:
+                counts[swing.classification.value] += 1
+        lines = [
+            f"{timeframe.value} · {item.availability.value}/{item.freshness.value} · bias {structure.bias.value}",
+            "Confirmed swings: " + " · ".join(f"{label} {counts[label]}" for label in labels),
+        ]
+        if structure.confirmed_swings:
+            for swing in structure.confirmed_swings[-6:]:
+                label = swing.classification.value if swing.classification else "SWING"
+                lines.append(f"{label} {swing.price:.2f} @ {swing.candle_timestamp.strftime('%Y-%m-%d %H:%M UTC')}")
+        else:
+            lines.append("No confirmed swing points.")
+        bos = sum(1 for event in structure.breaks if event.kind.value == "BOS")
+        choch = sum(1 for event in structure.breaks if event.kind.value == "CHoCH")
+        lines.append(f"Confirmed breaks: {len(structure.breaks)} (BOS {bos} · CHoCH {choch})")
+        if structure.breaks:
+            for event in structure.breaks[-6:]:
+                arrow = "▲" if event.direction.value == "BULLISH" else "▼"
+                lines.append(
+                    f"{event.kind.value} {arrow} {event.direction.value} at {event.level:.2f} "
+                    f"@ {event.confirmed_at.strftime('%Y-%m-%d %H:%M UTC')}"
+                )
+        else:
+            lines.append("No confirmed BOS/CHoCH events.")
+        if structure.potential_swings:
+            lines.append(
+                "Potential swings (UNCONFIRMED, excluded from bias and breaks): "
+                f"{len(structure.potential_swings)}"
+            )
+        if structure.warnings:
+            lines.append("Warnings: " + " ".join(structure.warnings[:2]))
+        return "\n".join(lines)
+
+    def _levels_text(self, item, timeframe: Timeframe) -> str:
+        if item is None:
+            return f"{timeframe.value}: no analysis entry for this timeframe.\nSupport/resistance unavailable."
+        if item.levels is None:
+            reason = "; ".join(item.warnings[:2]) if item.warnings else f"Availability {item.availability.value}."
+            return f"{timeframe.value} · {item.availability.value}/{item.freshness.value}\nSupport/resistance unavailable.\n{reason}"
+        levels = item.levels
+        lines = [
+            f"{timeframe.value} · {item.availability.value}/{item.freshness.value}",
+            f"Confirmed supports: {len(levels.supports)} · resistances: {len(levels.resistances)}",
+        ]
+        if not levels.supports and not levels.resistances:
+            lines.append("No confirmed levels met the minimum-touch and reaction rules.")
+        for kind, entries in (("SUPPORT", levels.supports), ("RESISTANCE", levels.resistances)):
+            for level in entries:
+                lines.append(
+                    f"{kind} {level.price:.2f} · touches {level.touch_count} · strength {level.strength_score:.1f}"
+                )
+        if levels.warnings:
+            lines.append("Warnings: " + " ".join(levels.warnings[:2]))
+        return "\n".join(lines)
+
+    def _zones_text(self, item, timeframe: Timeframe) -> str:
+        if item is None:
+            return f"{timeframe.value}: no analysis entry for this timeframe.\nSupply/demand unavailable."
+        if item.zones is None:
+            reason = "; ".join(item.warnings[:2]) if item.warnings else f"Availability {item.availability.value}."
+            return f"{timeframe.value} · {item.availability.value}/{item.freshness.value}\nSupply/demand unavailable.\n{reason}"
+        zones = item.zones
+        lines = [
+            f"{timeframe.value} · {item.availability.value}/{item.freshness.value}",
+            f"Confirmed zones: {len(zones.confirmed_zones)} · developing zones (UNCONFIRMED): {len(zones.developing_zones)}",
+        ]
+        if not zones.confirmed_zones and not zones.developing_zones:
+            lines.append("No compact base met the configured departure criteria.")
+        for zone in zones.confirmed_zones:
+            direction = zone.direction.value if zone.direction else "UNKNOWN"
+            if zone.invalidated_at is not None:
+                invalidation = f"invalidated at {zone.invalidated_at.strftime('%Y-%m-%d %H:%M UTC')}"
+            else:
+                invalidation = "not invalidated"
+            lines.append(
+                f"{direction} [{zone.low:.2f}–{zone.high:.2f}] · {zone.freshness.value} · "
+                f"retests {zone.retest_count} · {invalidation}"
+            )
+        for zone in zones.developing_zones:
+            direction = zone.direction.value if zone.direction else "UNRESOLVED"
+            lines.append(
+                f"DEVELOPING (UNCONFIRMED) {direction} [{zone.low:.2f}–{zone.high:.2f}] · not asserted as a confirmed zone"
+            )
+        if zones.warnings:
+            lines.append("Warnings: " + " ".join(zones.warnings[:2]))
+        return "\n".join(lines)
+
+    def _backtest_text(self, snapshot: DashboardAnalysis) -> str:
+        timeframe = snapshot.decision_timeframe
+        if snapshot.backtest is None:
+            note = snapshot.backtest_note or "No backtest result is available."
+            return f"{timeframe.value} · unavailable\n{note}"
+        backtest = snapshot.backtest
+        metrics = backtest.overall
+        lines = [
+            f"{timeframe.value} · hypothetical walk-forward · OOS from "
+            f"{backtest.out_of_sample_start.strftime('%Y-%m-%d %H:%M UTC')}",
+            f"Assumptions: fixed spread {backtest.spread_price_units:g} price units (latest broker tick), "
+            f"transaction cost {backtest.transaction_cost_per_unit_per_side:g}/side, rules fixed, no optimization.",
+            f"Signals evaluated: {backtest.signals_evaluated} · skipped: {backtest.skipped_signals} · "
+            f"sample size: {metrics.total_trades} hypothetical trades",
+            f"Wins {metrics.wins} · Losses {metrics.losses} · Breakeven {metrics.breakeven}",
+            f"Win rate: {metrics.win_rate * 100:.2f}%" if metrics.win_rate is not None
+            else "Win rate: not calculated (no completed trades)",
+            f"Expectancy: {metrics.expectancy_price_units:+.3f} price units"
+            if metrics.expectancy_price_units is not None
+            else "Expectancy: not calculated (no completed trades)",
+            f"Max drawdown: {metrics.maximum_drawdown_price_units:.3f} price units",
+            f"Profit factor: {metrics.profit_factor:.2f}" if metrics.profit_factor is not None
+            else "Profit factor: not calculated",
+            f"Net P&L: {metrics.net_pnl_price_units:+.3f} price units · "
+            f"max consecutive losses: {metrics.maximum_consecutive_losses}",
+            f"Average planned R:R: {metrics.average_planned_risk_reward:.2f}"
+            if metrics.average_planned_risk_reward is not None
+            else "Average planned R:R: not calculated",
+        ]
+        if backtest.trades:
+            lines.append("Recent hypothetical trades:")
+            for trade in backtest.trades[-5:]:
+                lines.append(
+                    f"{trade.scenario.value} {trade.timeframe.value} · entry {trade.entry_price:.2f} "
+                    f"@ {trade.entry_timestamp.strftime('%m-%d %H:%M')} UTC → exit {trade.exit_price:.2f} "
+                    f"· {trade.outcome.value} · {trade.net_pnl_price_units:+.2f} price units · {trade.exit_reason}"
+                )
+        else:
+            lines.append("No hypothetical trades completed in the evaluation window.")
+        for warning in backtest.warnings:
+            lines.append(f"Warning: {warning}")
+        lines.append("Simulated outcome under explicit assumptions; not a real order or evidence of profitability.")
+        return "\n".join(lines)
+
+    def _chart_levels(self, snapshot: DashboardAnalysis, item) -> list[dict]:
+        levels: list[dict] = []
         for scenario in snapshot.scenarios:
-            if scenario.entry_reference:
-                chart_levels.append({"price": (scenario.entry_reference.low + scenario.entry_reference.high) / 2, "title": f"{scenario.kind.value} ENTRY/WATCH"})
-            if scenario.stop_loss_reference:
-                price = scenario.stop_loss_reference.high if scenario.direction.value == "BULLISH" else scenario.stop_loss_reference.low
-                chart_levels.append({"price": price, "title": f"{scenario.kind.value} INVALIDATION"})
+            kind = scenario.kind.value
+            if scenario.entry_reference is not None:
+                ref = scenario.entry_reference
+                levels.append({"price": (ref.low + ref.high) / 2,
+                               "title": f"{kind} ENTRY/WATCH", "kind": "scenario_entry"})
+            if scenario.stop_loss_reference is not None:
+                ref = scenario.stop_loss_reference
+                price = ref.high if scenario.direction.value == "BULLISH" else ref.low
+                levels.append({"price": price, "title": f"{kind} INVALIDATION", "kind": "scenario_stop"})
             if scenario.target_references:
                 ref = scenario.target_references[0]
-                chart_levels.append({"price": (ref.low + ref.high) / 2, "title": f"{scenario.kind.value} TARGET"})
-        self._run_chart_js(f"window.setAnalysisLevels({json.dumps(chart_levels)})")
+                levels.append({"price": (ref.low + ref.high) / 2,
+                               "title": f"{kind} TARGET", "kind": "scenario_target"})
+        close = item.latest_close if item is not None else None
+
+        def level_distance(level) -> float:
+            return abs(level.price - close) if close is not None else 0.0
+
+        if item is not None and item.levels is not None:
+            # Keep the chart readable: show the nearest confirmed levels; the panel lists all.
+            for level in sorted(item.levels.supports, key=level_distance)[:3]:
+                levels.append({
+                    "price": level.price,
+                    "title": f"SUPPORT {level.price:.2f} · {level.touch_count}T · S{level.strength_score:.0f}",
+                    "kind": "support",
+                })
+            for level in sorted(item.levels.resistances, key=level_distance)[:3]:
+                levels.append({
+                    "price": level.price,
+                    "title": f"RESISTANCE {level.price:.2f} · {level.touch_count}T · S{level.strength_score:.0f}",
+                    "kind": "resistance",
+                })
+        if item is not None and item.zones is not None:
+            def zone_distance(zone) -> float:
+                if close is None:
+                    return 0.0
+                return max(zone.low - close, 0.0, close - zone.high)
+
+            active_confirmed = [zone for zone in item.zones.confirmed_zones
+                                if zone.freshness.value != "INVALIDATED"]
+            for zone in sorted(active_confirmed, key=zone_distance)[:2]:
+                direction = zone.direction.value if zone.direction else "ZONE"
+                kind = "zone_confirmed_demand" if direction == "DEMAND" else "zone_confirmed_supply"
+                levels.append({"price": zone.low, "title": f"{direction} ZONE LOW (CONFIRMED)", "kind": kind})
+                levels.append({"price": zone.high, "title": f"{direction} ZONE HIGH (CONFIRMED)", "kind": kind})
+            for zone in sorted(item.zones.developing_zones, key=zone_distance)[:1]:
+                direction = zone.direction.value if zone.direction else "UNRESOLVED"
+                levels.append({"price": zone.low, "title": f"DEVELOPING {direction} LOW (UNCONFIRMED)", "kind": "zone_developing"})
+                levels.append({"price": zone.high, "title": f"DEVELOPING {direction} HIGH (UNCONFIRMED)", "kind": "zone_developing"})
+        return [
+            level for level in levels
+            if isinstance(level.get("price"), (int, float)) and math.isfinite(level["price"])
+        ]
+
+    @staticmethod
+    def _chart_markers(item) -> list[dict]:
+        markers: list[dict] = []
+        if item is None or item.structure is None:
+            return markers
+        for event in item.structure.breaks[-15:]:
+            bullish = event.direction.value == "BULLISH"
+            markers.append({
+                "timestamp": event.candle_timestamp.isoformat(),
+                "position": "belowBar" if bullish else "aboveBar",
+                "shape": "arrowUp" if bullish else "arrowDown",
+                "color": "#21c58b" if bullish else "#ff5c6c",
+                "text": f"{event.kind.value} {'▲' if bullish else '▼'}",
+            })
+        return markers
 
     def _on_tick(self, tick: Tick, state: str) -> None:
         self.bid_label.value_label.setText(f"{tick.bid:.2f}")
