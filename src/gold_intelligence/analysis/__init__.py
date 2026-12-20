@@ -24,6 +24,10 @@ from .multi_timeframe_models import (
     Momentum, MultiTimeframeReport, MultiTimeframeSummary, SummaryState,
     TimeframeAnalysis,
 )
+from .scenarios import (
+    MarketScenario, PriceReference, ScenarioConfig, ScenarioKind, ScenarioStatus,
+    generate_scenarios,
+)
 
 __all__ = [
     "IndicatorSeries", "calculate_ema", "calculate_rsi", "calculate_atr",
@@ -34,5 +38,7 @@ __all__ = [
     "ZoneDirection", "ZoneFreshness", "ZoneState", "detect_supply_demand",
     "MultiTimeframeConfig", "analyze_multi_timeframe", "Availability", "Direction",
     "EvidenceConflict", "EvidenceItem", "Freshness", "Momentum", "MultiTimeframeReport",
-    "MultiTimeframeSummary", "SummaryState", "TimeframeAnalysis",
+    "MultiTimeframeSummary", "SummaryState", "TimeframeAnalysis", "MarketScenario",
+    "PriceReference", "ScenarioConfig", "ScenarioKind", "ScenarioStatus",
+    "generate_scenarios",
 ]
