@@ -19,6 +19,10 @@ python -m gold_intelligence.app
 
 After editable installation, `gold-intelligence` is an equivalent entry point. The MT5 provider is read-only. No terminal/account is needed for the deterministic analysis, mocked service, or SQLite tests.
 
+## Run the desktop app (end user)
+
+Double-click `Gold Intelligence.cmd` in this folder to start the dashboard on Windows. It uses the project `.venv` (without a console window) and stores local candles in `data\gold_intelligence.sqlite3` unless `GOLD_INTELLIGENCE_DB_PATH` is already set. MetaTrader 5 must be installed and signed in to a broker account that provides XAUUSD. The app is read-only and never places or modifies orders.
+
 ## Capabilities and boundaries
 
 - Stage E independently analyzes M1/M5/M15/M30/H1/H4/D1 at an explicit UTC cut; unfinished bars are excluded. Missing/stale/invalid states and conflicting evidence are preserved. The weighted evidence balance is not a probability.
