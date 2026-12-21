@@ -6,6 +6,7 @@ try:
 except (ImportError, OSError) as exc:
     pytest.skip(f"Qt runtime is not available on this host: {exc}", allow_module_level=True)
 
+from gold_intelligence.analysis.multi_timeframe import MultiTimeframeConfig
 from gold_intelligence.market_data.models import Candle, MarketState, Tick, Timeframe
 from gold_intelligence.ui.worker import MarketWorker
 from gold_intelligence.storage.sqlite_repository import SQLiteCandleRepository
@@ -120,5 +121,6 @@ def test_timeframe_switch_fetches_requested_history(tmp_path):
     worker.candles_ready.connect(lambda candles, state: history.append(candles[0].timeframe))
     worker.set_timeframe(Timeframe.H4.value)
     assert worker.timeframe is Timeframe.H4
-    assert provider.timeframes == [Timeframe.H4]
+    assert provider.timeframes[-1] is Timeframe.H4
+    assert set(provider.timeframes) == set(MultiTimeframeConfig().timeframes)
     assert history == [Timeframe.H4]

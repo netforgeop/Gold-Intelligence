@@ -125,13 +125,13 @@ class MarketWorker(QObject):
                 self.candles_ready.emit(cached, MarketState.HISTORICAL.value)
             if not self.provider.is_connected():
                 self.provider.connect()
+            self._refresh_analysis_history()
             candles = self.provider.get_candles(self.symbol, self.timeframe, self.history_count)
             history = [Candle(c.symbol, c.timeframe, c.timestamp, c.open, c.high, c.low, c.close,
                               c.tick_volume, c.provider, MarketState.HISTORICAL) for c in candles]
             self.repository.save_candles(history)
             self.candles_ready.emit(history, MarketState.HISTORICAL.value)
             self.status_changed.emit(MarketState.HISTORICAL.value, "Broker history loaded")
-            self._refresh_analysis_history()
         except Exception as exc:
             self.status_changed.emit(MarketState.DISCONNECTED.value, str(exc))
 
