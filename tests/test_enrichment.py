@@ -48,9 +48,13 @@ def test_build_technical_snapshot_is_bounded_and_contains_deterministic_evidence
     text = json.dumps(payload)
     assert "API_KEY" not in text and "password" not in text.lower()
     assert "never invent" in payload["instructions"]
-    assert "recommended_action" in payload["instructions"]
-    assert payload["recommended_action"] in {"BUY", "SELL", "WAIT"}
-    assert "primary_scenario" in payload
+    assert "trade_setup.action" in payload["instructions"]
+    assert payload["recommended_action"] == payload["trade_setup"]["action"]
+    assert payload["trade_setup"]["action"] in {"BUY", "SELL", "WAIT"}
+    assert {"action", "valid", "entry_type", "targets", "reasons", "explanation_fa"} <= set(payload["trade_setup"])
+    assert len(payload["strategies"]) == 7
+    assert payload["strategy_consensus"]["direction"] in {"BULLISH", "BEARISH", "NEUTRAL"}
+    assert payload["market_regime"]["primary"]
     assert payload["current_price"] is not None
     event = EconomicEvent("US CPI", "USD", "high", as_of, None, "2.9", "2.8",
                           "Finnhub economic calendar", as_of)
@@ -95,7 +99,8 @@ class FakeAdvisor:
         import threading
         self.thread_names.add(threading.current_thread().name)
         self.calls.append(technical_snapshot)
-        return AdvisorResult(True, "Deterministic mixed evidence summary.", ("Not predictive.",))
+        action = technical_snapshot.get("trade_setup", {}).get("action")
+        return AdvisorResult(True, "Deterministic mixed evidence summary.", ("Not predictive.",), None, action)
 
 
 class FakeCalendar:
@@ -135,6 +140,9 @@ def test_worker_enrichment_is_cached_per_timeframe_and_emits_results(qt_app):
     update = updates[0]
     assert update.decision_timeframe is Timeframe.M15
     assert update.advisor.available and "mixed" in update.advisor.summary.lower()
+    assert update.advisor.action == advisor.calls[0]["trade_setup"]["action"]
+    if update.advisor.action == "WAIT":
+        assert update.advisor.entry == "" and update.advisor.stop_loss == "" and update.advisor.take_profit == ""
     assert advisor.calls[0]["upcoming_events"][0]["event"] == "US CPI"
     assert update.calendar.available and update.calendar.events[0].event == "US CPI"
     assert advisor.calls[0]["decision_timeframe"] == "M15"

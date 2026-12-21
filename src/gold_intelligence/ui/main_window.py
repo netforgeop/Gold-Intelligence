@@ -18,6 +18,7 @@ from gold_intelligence.config import Settings
 from gold_intelligence.analysis.dashboard_service import DashboardAnalysis
 from gold_intelligence.market_data.models import Candle, MarketState, Tick, Timeframe
 from gold_intelligence.market_data.provider import MT5Provider
+from gold_intelligence.analysis.trade_setup import REASON_TEXT_FA
 from gold_intelligence.services.enrichment import EnrichmentUpdate
 from gold_intelligence.services.gold_map import gold_zone_payload, parse_gold_map
 from gold_intelligence.storage.sqlite_repository import SQLiteCandleRepository
@@ -32,6 +33,132 @@ class MarketBridge(QObject):
     def requestTimeframe(self, timeframe: str) -> None:
         if timeframe in {tf.value for tf in Timeframe}:
             self.timeframeRequested.emit(timeframe)
+
+
+class TradeSetupPanel(QFrame):
+    """Deterministic validated trade-setup card; it works without any AI service."""
+
+    ACTION_TEXT = {"BUY": "خرید", "SELL": "فروش", "WAIT": "صبر کن"}
+    ENTRY_TEXT = {
+        "MARKET": "ورود فوری با قیمت بازار",
+        "PENDING": "ورود معلق؛ ورود فوری نیست و منتظر لمس ناحیه بمان",
+        "NONE": "بدون ورود",
+    }
+    REGIME_TEXT = {
+        "TREND_UP": "روند صعودی", "TREND_DOWN": "روند نزولی", "RANGE": "رِنج",
+        "BREAKOUT": "شکست ساختار", "FALSE_BREAKOUT": "شکست جعلی / جمع‌آوری نقدینگی",
+        "UNDEFINED": "نامشخص",
+    }
+    VOL_TEXT = {"LOW": "کم", "NORMAL": "عادی", "HIGH": "زیاد", "UNKNOWN": "نامشخص"}
+    QUALITY_TEXT = {"HIGH": "بالا", "MEDIUM": "متوسط", "LOW": "پایین", "NONE": "ناکافی"}
+    STRATEGY_TEXT = {
+        "trend_following": "روندی", "breakout": "شکست ساختار",
+        "liquidity_sweep": "جمع‌آوری نقدینگی", "order_blocks_fvg": "اردر بلاک / FVG",
+        "supply_demand": "عرضه و تقاضا", "mean_reversion": "بازگشت به میانگین",
+        "wyckoff": "وایکاف",
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("setupCard")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
+        header = QHBoxLayout(); header.setSpacing(8)
+        icon = QLabel("◎"); icon.setObjectName("setupIcon")
+        title = QLabel("ستاپ معامله — اعتبارسنجی خودکار"); title.setObjectName("setupTitle")
+        self.badge = QLabel("در انتظار"); self.badge.setObjectName("setupBadge")
+        self.badge.setProperty("state", "idle")
+        header.addWidget(icon); header.addWidget(title); header.addStretch(1); header.addWidget(self.badge)
+        layout.addLayout(header)
+        self.verdict = QLabel(""); self.verdict.setObjectName("setupVerdict")
+        self.verdict.setAlignment(Qt.AlignmentFlag.AlignRight); self.verdict.setVisible(False)
+        layout.addWidget(self.verdict)
+        self.entry_type = QLabel(""); self.entry_type.setObjectName("setupEntryType")
+        self.entry_type.setWordWrap(True); self.entry_type.setVisible(False)
+        layout.addWidget(self.entry_type)
+        self.levels = QLabel(""); self.levels.setObjectName("setupLevels")
+        self.levels.setWordWrap(True); self.levels.setTextFormat(Qt.TextFormat.PlainText)
+        self.levels.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.levels.setVisible(False)
+        layout.addWidget(self.levels)
+        self.details = QLabel(""); self.details.setObjectName("setupDetails")
+        self.details.setWordWrap(True); self.details.setTextFormat(Qt.TextFormat.PlainText)
+        self.details.setVisible(False)
+        layout.addWidget(self.details)
+        self.explanation = QLabel("در انتظار تحلیل"); self.explanation.setObjectName("setupExplanation")
+        self.explanation.setWordWrap(True); self.explanation.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.explanation)
+        self._plain = "در انتظار تحلیل"
+
+    def _set_badge(self, text: str, state: str) -> None:
+        self.badge.setText(text)
+        self.badge.setProperty("state", state)
+        self.badge.style().unpolish(self.badge)
+        self.badge.style().polish(self.badge)
+
+    def set_message(self, text: str) -> None:
+        self._set_badge("در انتظار", "idle")
+        for widget in (self.verdict, self.entry_type, self.levels, self.details):
+            widget.setVisible(False)
+        self.explanation.setText(text)
+        self._plain = text
+
+    def set_setup(self, setup) -> None:
+        action = setup.action.value
+        self._set_badge("معتبر" if setup.valid else "صبر کن", "ok" if setup.valid else "idle")
+        self.verdict.setText(self.ACTION_TEXT.get(action, action))
+        self.verdict.setProperty("action", action)
+        self.verdict.style().unpolish(self.verdict); self.verdict.style().polish(self.verdict)
+        self.verdict.setVisible(True)
+        self.entry_type.setText(self.ENTRY_TEXT.get(setup.entry_type.value, ""))
+        self.entry_type.setVisible(setup.valid)
+        if setup.valid:
+            if (setup.entry_type.value == "PENDING" and setup.entry_low is not None
+                    and setup.entry_high is not None):
+                entry_text = f"{setup.entry_low:g} تا {setup.entry_high:g}"
+            else:
+                entry_text = f"{setup.entry_price:g}" if setup.entry_price is not None else "—"
+            lines = [f"ورود: {entry_text}", f"حد ضرر: {setup.stop_loss:g}"]
+            if setup.targets:
+                targets = " · ".join(
+                    f"{target.label}: {target.price:g} (R:R {target.risk_reward:.2f})"
+                    for target in setup.targets
+                )
+                lines.append(f"اهداف: {targets}")
+                lines.append(f"نسبت ریسک به ریوارد هدف اول: {setup.risk_reward:.2f}")
+            if setup.expiration_utc is not None:
+                lines.append(f"انقضای ستاپ: {setup.expiration_utc.strftime('%Y-%m-%d %H:%M UTC')}")
+            side = "زیر" if action == "BUY" else "بالای"
+            lines.append(f"شرط ابطال: بسته شدن قیمت {side} حد ضرر {setup.stop_loss:g}")
+            self.levels.setText("\n".join(lines))
+            self.levels.setVisible(True)
+        else:
+            self.levels.setVisible(False)
+        regime = self.REGIME_TEXT.get(setup.regime, setup.regime)
+        volatility = self.VOL_TEXT.get(setup.volatility, setup.volatility)
+        quality = self.QUALITY_TEXT.get(setup.evidence_quality, setup.evidence_quality)
+        supporting = "، ".join(self.STRATEGY_TEXT.get(name, name) for name in setup.supporting_strategies) or "—"
+        contradicting = "، ".join(self.STRATEGY_TEXT.get(name, name) for name in setup.contradicting_strategies) or "—"
+        details = [f"رژیم بازار: {regime} · نوسان: {volatility} · کیفیت شواهد: {quality}",
+                   f"استراتژی‌های موافق: {supporting}",
+                   f"استراتژی‌های مخالف: {contradicting}"]
+        if setup.reasons:
+            details.append("دلیل: " + "؛ ".join(REASON_TEXT_FA.get(code, code) for code in setup.reasons))
+        self.details.setText("\n".join(details))
+        self.details.setVisible(True)
+        self.explanation.setText(setup.explanation_fa)
+        parts = [
+            self.ACTION_TEXT.get(action, action),
+            self.entry_type.text() if setup.valid else "",
+            self.levels.text() if setup.valid else "",
+            self.details.text(), setup.explanation_fa,
+        ]
+        self._plain = "\n".join(part for part in parts if part)
+
+    def text(self) -> str:
+        return self._plain
 
 
 class AiPanel(QFrame):
@@ -99,6 +226,16 @@ class AiPanel(QFrame):
         self.summary.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.summary.setAlignment(Qt.AlignmentFlag.AlignRight)
         layout.addWidget(self.summary)
+        self.analysis = QLabel(""); self.analysis.setObjectName("aiAnalysis")
+        self.analysis.setWordWrap(True); self.analysis.setTextFormat(Qt.TextFormat.PlainText)
+        self.analysis.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.analysis.setAlignment(Qt.AlignmentFlag.AlignRight); self.analysis.setVisible(False)
+        layout.addWidget(self.analysis)
+        self.alternatives = QLabel(""); self.alternatives.setObjectName("aiAlternatives")
+        self.alternatives.setWordWrap(True); self.alternatives.setTextFormat(Qt.TextFormat.PlainText)
+        self.alternatives.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.alternatives.setAlignment(Qt.AlignmentFlag.AlignRight); self.alternatives.setVisible(False)
+        layout.addWidget(self.alternatives)
         self.caveats = QLabel(""); self.caveats.setObjectName("aiCaveats")
         self.caveats.setWordWrap(True); self.caveats.setTextFormat(Qt.TextFormat.PlainText)
         self.caveats.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -118,7 +255,8 @@ class AiPanel(QFrame):
         self.badge.style().polish(self.badge)
 
     def _hide_details(self) -> None:
-        for widget in (self.verdict, self.verdict_sub, self.levels_box, self.outlook, self.news):
+        for widget in (self.verdict, self.verdict_sub, self.levels_box, self.outlook, self.news,
+                       self.analysis, self.alternatives):
             widget.setVisible(False)
         self.summary.setVisible(True)
 
@@ -144,7 +282,8 @@ class AiPanel(QFrame):
 
     def set_commentary(self, summary: str, caveats: tuple[str, ...], meta: str = "", *,
                       action: str | None = None, entry: str = "", stop_loss: str = "",
-                      take_profit: str = "", target: str = "", news: str = "") -> None:
+                      take_profit: str = "", target: str = "", news: str = "",
+                      analysis: str = "", alternatives: str = "") -> None:
         self._set_badge("آماده", "ok")
         self.meta.setText(meta); self.meta.setVisible(bool(meta))
         self.summary.setVisible(True); self.summary.setText(summary)
@@ -172,6 +311,14 @@ class AiPanel(QFrame):
         self.news.setVisible(bool(news))
         if news:
             lines.append(f"اخبار مهم: {news}")
+        self.analysis.setText(f"تحلیل ساختار و استراتژی‌ها: {analysis}" if analysis else "")
+        self.analysis.setVisible(bool(analysis))
+        if analysis:
+            lines.append(f"تحلیل ساختار و استراتژی‌ها: {analysis}")
+        self.alternatives.setText(f"سناریوی جایگزین: {alternatives}" if alternatives else "")
+        self.alternatives.setVisible(bool(alternatives))
+        if alternatives:
+            lines.append(f"سناریوی جایگزین: {alternatives}")
         caveat_text = ""
         if caveats:
             caveat_text = "نکات احتیاطی:\n" + "\n".join(f"• {item}" for item in caveats)
@@ -273,6 +420,9 @@ class TradingDashboard(QMainWindow):
         self.ai_panel = AiPanel()
         self.ai_panel.setToolTip("خلاصه ساده پیشنهاد هوش مصنوعی بر اساس تحلیل قطعی؛ تضمین سود نیست.")
         panel_layout.addWidget(self.ai_panel)
+        self.setup_panel = TradeSetupPanel()
+        self.setup_panel.setToolTip("اعتبارسنجی خودکار ستاپ معامله: ورود، حد ضرر، اهداف، هزینه‌ها، انقضا و دلیل صبر.")
+        panel_layout.addWidget(self.setup_panel)
         panel_layout.addWidget(self._divider())
 
         self.market_state = self._detail(panel_layout, "DATA STATE", "DISCONNECTED")
@@ -351,6 +501,14 @@ class TradingDashboard(QMainWindow):
             QFrame#aiLevelBox{background:#132334;border:1px solid #223b55;border-radius:8px} QLabel#aiLevelLabel{font-size:10px;color:#7f93a8} QLabel#aiLevelValue{font-size:14px;font-weight:700;color:#f0c466}
             QLabel#aiOutlook{font-size:13px;font-weight:600;color:#e9f0f7}
             QLabel#aiNews{font-size:12px;color:#d6e1ec;background:#132334;border-radius:8px;padding:8px 10px}
+            QLabel#aiAnalysis,QLabel#aiAlternatives{font-size:12px;color:#b9c7d6}
+            QFrame#setupCard{background:#0f1a24;border:1px solid #223b55;border-left:3px solid #4ad39a;border-radius:10px}
+            QLabel#setupIcon{color:#4ad39a;font-size:16px;font-weight:700} QLabel#setupTitle{color:#f3f6fa;font-size:14px;font-weight:700}
+            QLabel#setupBadge{font-size:10px;font-weight:700;padding:3px 8px;border-radius:9px;background:#1a2634;color:#9fb0c4}
+            QLabel#setupBadge[state="ok"]{background:#123527;color:#4ad39a}
+            QLabel#setupVerdict{font-size:18px;font-weight:800;color:#e6b957} QLabel#setupVerdict[action="BUY"]{color:#4ad39a} QLabel#setupVerdict[action="SELL"]{color:#ff8792}
+            QLabel#setupEntryType{font-size:12px;color:#b9c7d6} QLabel#setupLevels{font-size:13px;color:#e9f0f7;background:#132334;border-radius:8px;padding:8px 10px}
+            QLabel#setupDetails{font-size:11px;color:#9fb0c4} QLabel#setupExplanation{font-size:12px;color:#d6e1ec}
             QLabel#aiCaveats{font-size:12px;color:#d6e1ec;background:#15263a;border-radius:8px;padding:8px 10px}
             QLabel#aiFooter{font-size:11px;color:#7f93a8}
             QLabel#detailValue{font-size:15px;font-weight:600;color:#e3eaf2} QLabel#detailLabel{font-size:10px;color:#78899c;letter-spacing:.8px} QLabel#panelText{font-size:12px;color:#c6d2e0} QLabel#helpText{font-size:11px;line-height:1.4;color:#647487} QFrame#divider{background:#24313e;max-height:1px;min-height:1px}
@@ -413,6 +571,7 @@ class TradingDashboard(QMainWindow):
         self._update_chart_status()
         self._clear_chart_overlays()
         self.ai_panel.set_message("در انتظار تحلیل تایم‌فریم انتخاب‌شده")
+        self.setup_panel.set_message("در انتظار تحلیل تایم‌فریم انتخاب‌شده")
         self.calendar_panel.setText("Waiting for calendar update")
         self._invoke_worker_timeframe(value)
 
@@ -451,6 +610,7 @@ class TradingDashboard(QMainWindow):
         self.scenario_summary.setText("Scenarios unavailable.\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
         self.scenario_evidence.setText(message)
         self.ai_panel.set_message("تفسیر هوش مصنوعی هنگام در دسترس نبودن تحلیل نمایش داده نمی‌شود.")
+        self.setup_panel.set_message("ستاپ معامله هنگام در دسترس نبودن تحلیل نمایش داده نمی‌شود.")
         self.calendar_panel.setText("Economic calendar unavailable while analysis is unavailable.")
         for label in (self.indicator_panel, self.structure_panel, self.levels_panel,
                       self.zones_panel, self.backtest_panel):
@@ -483,6 +643,8 @@ class TradingDashboard(QMainWindow):
                 take_profit=getattr(advisor, "take_profit", ""),
                 target=getattr(advisor, "target", ""),
                 news=getattr(advisor, "news", ""),
+                analysis=getattr(advisor, "analysis", ""),
+                alternatives=getattr(advisor, "alternatives", ""),
             )
         else:
             error = advisor.error or "AI service is not configured."
@@ -627,6 +789,11 @@ class TradingDashboard(QMainWindow):
     def _apply_analysis(self, snapshot: DashboardAnalysis) -> None:
         report = snapshot.report
         summary = report.summary
+        setup = getattr(snapshot, "trade_setup", None)
+        if setup is not None:
+            self.setup_panel.set_setup(setup)
+        else:
+            self.setup_panel.set_message("ستاپ معامله در این تحلیل موجود نیست.")
         self.analysis_summary.setText(
             f"{summary.state.value} · evidence balance {self._score_text(summary.confluence_score)}"
         )

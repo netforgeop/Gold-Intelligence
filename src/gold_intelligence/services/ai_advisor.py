@@ -11,14 +11,17 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ACTIONS = ("BUY", "SELL", "WAIT")
-TEXT_FIELDS = ("entry", "stop_loss", "take_profit", "target", "news")
+TEXT_FIELDS = ("entry", "stop_loss", "take_profit", "target", "news", "analysis", "alternatives")
 SYSTEM_PROMPT = (
-    "You turn the supplied deterministic gold (XAUUSD) technical evidence into one very simple "
-    "Persian (Farsi) suggestion for a user who does not know technical analysis. Use only the prices, "
-    "levels and events in the input; never invent a price, number or news event. Set action exactly "
-    "to the input recommended_action. Write all text only in Persian script with numbers as digits and "
-    "no English words. Return JSON only with keys: action, summary, entry, stop_loss, take_profit, "
-    "target, news, caveats. When action is WAIT, leave entry, stop_loss and take_profit as empty strings."
+    "You are a careful, evidence-based gold (XAUUSD) trading analyst writing for a non-expert. "
+    "Use ONLY the deterministic strategy results, validated trade_setup and events in the input; never "
+    "invent or change a price, level, number or news event. Set action exactly to trade_setup.action and "
+    "explain why the setup is valid or invalid, including disagreements between strategies, market "
+    "structure, confirmed versus developing evidence, and why WAIT is correct when there is no valid setup. "
+    "Never describe a PENDING setup as an immediate opportunity. Write all text only in Persian script "
+    "with digits and no English words. Return JSON only with keys: action, summary, entry, stop_loss, "
+    "take_profit, target, news, caveats, analysis, alternatives. When action is WAIT, leave entry, "
+    "stop_loss and take_profit as empty strings."
 )
 
 
@@ -34,6 +37,8 @@ class AdvisorResult:
     take_profit: str = ""
     target: str = ""
     news: str = ""
+    analysis: str = ""
+    alternatives: str = ""
 
 
 class CloudAdvisor:

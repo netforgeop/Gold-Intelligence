@@ -15,7 +15,9 @@ from gold_intelligence.analysis.scenarios import ScenarioConfig
 from gold_intelligence.market_data.models import Candle, MarketState, Timeframe, Tick
 from gold_intelligence.market_data.provider import MarketDataProvider
 from gold_intelligence.services.ai_advisor import AdvisorResult, CloudAdvisor
-from gold_intelligence.services.enrichment import EnrichmentUpdate, build_technical_snapshot
+from gold_intelligence.services.enrichment import (
+    EnrichmentUpdate, align_advisor_with_setup, build_technical_snapshot,
+)
 from gold_intelligence.services.news_calendar import CalendarResult, FinnhubCalendar
 from gold_intelligence.storage.sqlite_repository import CandleRepository
 
@@ -47,6 +49,7 @@ class MarketWorker(QObject):
         self._stopping = False
         self._analysis_config = MultiTimeframeConfig()
         self._last_spread: float | None = None
+        self._last_tick: Tick | None = None
         self._backtest_cache_key: tuple | None = None
         self._backtest_report = None
         self._backtest_note: str | None = None
@@ -89,6 +92,7 @@ class MarketWorker(QObject):
                 self.status_changed.emit(MarketState.HISTORICAL.value, "MT5 connected; loading broker history")
                 self._load_history()
             tick = self.provider.get_tick(self.symbol)
+            self._last_tick = tick
             spread = tick.ask - tick.bid
             self._last_spread = spread if spread > 0 else None
             age = max(0.0, (datetime.now(timezone.utc) - tick.source_timestamp).total_seconds())
@@ -162,11 +166,15 @@ class MarketWorker(QObject):
                 data[timeframe] = []
         try:
             scenario_config = ScenarioConfig(self.timeframe)
+            tick = self._last_tick
             snapshot = analyze_dashboard_snapshot(
                 data, symbol=self.symbol, as_of=datetime.now(timezone.utc),
                 analysis_config=self._analysis_config,
                 scenario_config=scenario_config,
                 include_backtest=False,
+                spread_price_units=self._last_spread,
+                bid=tick.bid if tick is not None else None,
+                ask=tick.ask if tick is not None else None,
             )
             snapshot = self._attach_backtest(snapshot, data, scenario_config)
             self.analysis_ready.emit(snapshot)
@@ -195,6 +203,10 @@ class MarketWorker(QObject):
             summary.confluence_score,
             tuple((scenario.kind.value, scenario.status.value, scenario.risk_reward)
                   for scenario in snapshot.scenarios),
+            getattr(snapshot.trade_setup, "action", None),
+            getattr(snapshot.trade_setup, "entry_price", None),
+            getattr(snapshot.trade_setup, "stop_loss", None),
+            getattr(snapshot.trade_setup, "risk_reward", None),
         )
         now = time.monotonic()
         timeframe_changed = self._enrichment_key is None or key[0] != self._enrichment_key[0]
@@ -211,6 +223,7 @@ class MarketWorker(QObject):
             events = calendar_result.events if calendar_result.available else ()
             payload = build_technical_snapshot(snapshot, events=events)
             advisor_result = self._advisor.explain(technical_snapshot=payload)
+            advisor_result = align_advisor_with_setup(advisor_result, snapshot.trade_setup)
         except Exception as exc:
             advisor_result = AdvisorResult(False, None, (), f"AI enrichment unavailable: {type(exc).__name__}.")
         self._enrichment_key = key

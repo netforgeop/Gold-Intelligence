@@ -1,10 +1,11 @@
 """Optional cloud enrichment payloads and update records for the dashboard."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
+from gold_intelligence.analysis.trade_setup import Action, TradeSetup
 from gold_intelligence.market_data.models import Timeframe
 from gold_intelligence.services.ai_advisor import AdvisorResult
 from gold_intelligence.services.news_calendar import CalendarResult
@@ -35,28 +36,27 @@ def _event_payload(event: Any) -> dict[str, Any]:
     }
 
 
-_SCENARIO_PRIORITY = {"TRIGGERED": 2, "WATCHLIST": 1, "UNAVAILABLE": 0}
-
-
-def _primary_scenario(scenarios: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Pick the strongest deterministic scenario that has entry, stop and target prices."""
-    usable = [item for item in scenarios
-              if item["kind"] in ("BULLISH", "BEARISH") and item["entry"] and item["stop"] and item["targets"]]
-    if not usable:
-        return None
-    return max(usable, key=lambda item: (
-        _SCENARIO_PRIORITY.get(item["status"], 0),
-        item["supporting_evidence"] - item["conflicting_evidence"],
-        item["risk_reward"] or 0.0,
-    ))
+def _setup_payload(setup: TradeSetup | None) -> dict[str, Any]:
+    if setup is None:
+        return {
+            "action": "WAIT", "valid": False, "entry_type": "NONE", "entry_low": None,
+            "entry_high": None, "entry_price": None, "stop_loss": None, "targets": [],
+            "risk_reward": None, "expiration_utc": None,
+            "invalidation": "No validated setup is available.",
+            "supporting_strategies": [], "contradicting_strategies": [],
+            "regime": "UNDEFINED", "volatility": "UNKNOWN", "evidence_quality": "NONE",
+            "reasons": ["NO_SETUP"],
+            "explanation_fa": "صبر کن. ستاپ معتبری برای خرید یا فروش وجود ندارد.",
+            "bid": None, "ask": None, "spread": None, "strategy_votes": [],
+        }
+    return setup.as_dict()
 
 
 def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, Any]:
-    """Build a bounded, read-only technical payload for the simple AI summary.
+    """Build a bounded, read-only payload for the AI analyst.
 
-    The payload contains deterministic analysis fields only (never credentials,
-    account data or raw candle history). It must stay below the 50 KB adapter
-    input limit. AI output cannot change any deterministic signal.
+    Contains deterministic analysis, independent strategy results and the validated
+    trade setup only. No credentials, account data or raw candle history are sent.
     """
     report = snapshot.report
     summary = report.summary
@@ -76,20 +76,14 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
             "trend": item.trend.value,
             "ema_alignment": item.ema_alignment.value,
             "momentum": item.momentum.value,
-            "ema": {name: _number(value) for name, value in item.ema_values},
             "rsi": _number(item.rsi, 3),
             "atr": _number(item.atr, 3),
         }
         structure = item.structure
         if structure is not None:
-            counts = {"HH": 0, "HL": 0, "LH": 0, "LL": 0, "EQH": 0, "EQL": 0}
-            for swing in structure.confirmed_swings:
-                if swing.classification is not None and swing.classification.value in counts:
-                    counts[swing.classification.value] += 1
             entry["structure"] = {
                 "bias": structure.bias.value,
                 "confirmed_swings": len(structure.confirmed_swings),
-                "swing_counts": counts,
                 "confirmed_breaks": len(structure.breaks),
             }
             if is_decision:
@@ -106,16 +100,12 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
         if levels is not None:
             nearest = 3 if is_decision else 2
             entry["levels"] = {
-                "supports": len(levels.supports),
-                "resistances": len(levels.resistances),
-                "nearest_supports": [
-                    {"price": _number(level.price), "touches": level.touch_count,
-                     "strength": _number(level.strength_score, 1)}
+                "supports": [
+                    {"price": _number(level.price), "touches": level.touch_count}
                     for level in levels.supports[:nearest]
                 ],
-                "nearest_resistances": [
-                    {"price": _number(level.price), "touches": level.touch_count,
-                     "strength": _number(level.strength_score, 1)}
+                "resistances": [
+                    {"price": _number(level.price), "touches": level.touch_count}
                     for level in levels.resistances[:nearest]
                 ],
             }
@@ -131,18 +121,8 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
                         "high": _number(zone.high),
                         "freshness": zone.freshness.value,
                         "retests": zone.retest_count,
-                        "invalidated_at": zone.invalidated_at.isoformat() if zone.invalidated_at else None,
                     }
                     for zone in zones.confirmed_zones[:5]
-                ],
-                "developing_zones": [
-                    {
-                        "direction": zone.direction.value if zone.direction else "UNRESOLVED",
-                        "low": _number(zone.low),
-                        "high": _number(zone.high),
-                        "state": "DEVELOPING_UNCONFIRMED",
-                    }
-                    for zone in zones.developing_zones[:3]
                 ],
             }
         timeframes.append(entry)
@@ -154,7 +134,6 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
             "kind": scenario.kind.value,
             "status": scenario.status.value,
             "direction": scenario.direction.value,
-            "decision_timeframe": scenario.decision_timeframe.value,
             "entry": None if entry_ref is None else [_number(entry_ref.low), _number(entry_ref.high)],
             "stop": None if stop_ref is None else [_number(stop_ref.low), _number(stop_ref.high)],
             "targets": [[_number(ref.low), _number(ref.high)] for ref in scenario.target_references],
@@ -163,8 +142,38 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
             "conflicting_evidence": len(scenario.conflicting_evidence_ids),
             "failure_reasons": list(scenario.failure_reasons[:2]),
         })
-    primary = _primary_scenario(scenarios)
-    recommended_action = ("BUY" if primary["kind"] == "BULLISH" else "SELL") if primary else "WAIT"
+    evaluation = getattr(snapshot, "strategy_evaluation", None)
+    setup = getattr(snapshot, "trade_setup", None)
+    setup_payload = _setup_payload(setup)
+    recommended_action = setup_payload["action"]
+    strategies = []
+    if evaluation is not None:
+        for result in evaluation.results:
+            strategies.append({
+                "strategy": result.strategy,
+                "category": result.category.value,
+                "direction": result.direction.value,
+                "pattern": result.pattern.value,
+                "applicable": result.applicable,
+                "confidence": result.confidence,
+                "freshness": result.freshness,
+                "entry_zones": [[_number(zone.low), _number(zone.high)] for zone in result.entry_zones],
+                "stop_level": _number(result.stop_level),
+                "supporting": list(result.supporting[:4]),
+                "contradicting": list(result.contradicting[:4]),
+                "explanation": result.explanation[:220],
+            })
+    consensus = {
+        "direction": evaluation.consensus.value if evaluation is not None else "NEUTRAL",
+        "supporting": list(evaluation.supporting) if evaluation is not None else [],
+        "contradicting": list(evaluation.contradicting) if evaluation is not None else [],
+        "evidence_quality": evaluation.evidence_quality if evaluation is not None else "NONE",
+        "quality_score": evaluation.quality_score if evaluation is not None else 0.0,
+        "higher_timeframe_direction": (evaluation.higher_timeframe_direction.value
+                                       if evaluation is not None else "UNKNOWN"),
+        "higher_timeframe_weight": evaluation.higher_timeframe_weight if evaluation is not None else 0.0,
+        "explanation": evaluation.explanation[:600] if evaluation is not None else "No strategy evaluation is available.",
+    }
     payload: dict[str, Any] = {
         "symbol": report.symbol,
         "decision_timeframe": snapshot.decision_timeframe.value,
@@ -179,26 +188,38 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
             "stale_timeframes": [tf.value for tf in summary.stale_timeframes],
             "missing_timeframes": [tf.value for tf in summary.missing_timeframes],
             "conflict_count": len(summary.conflicts),
-            "source_conflict": summary.source_conflict,
+        },
+        "market_regime": {
+            "primary": evaluation.regime.primary.value if evaluation is not None else "UNDEFINED",
+            "volatility": evaluation.regime.volatility.value if evaluation is not None else "UNKNOWN",
+            "efficiency_ratio": _number(evaluation.regime.efficiency_ratio, 3) if evaluation is not None else None,
+            "atr_ratio": _number(evaluation.regime.atr_ratio, 3) if evaluation is not None else None,
+            "explanation": evaluation.regime.explanation[:300] if evaluation is not None else "",
         },
         "timeframes": timeframes,
+        "strategies": strategies,
+        "strategy_consensus": consensus,
         "scenarios": scenarios,
-        "primary_scenario": primary,
+        "trade_setup": setup_payload,
         "recommended_action": recommended_action,
         "backtest": None,
         "instructions": (
-            "Give one very simple suggestion in Persian (Farsi) with Persian script only and no English words, "
-            "for a user who does not know technical analysis. "
-            "Use only prices, levels, scenario numbers and events in this payload; never invent a price, number or news event. "
-            "Set action exactly to recommended_action. "
-            "If action is BUY or SELL, take entry, stop_loss and take_profit from primary_scenario entry, stop and first target; "
-            "write target as one complete Persian sentence that contains either «بالا می‌رود» or «پایین می‌رود» and the first target price, for example «تا حدود 3660 بالا می‌رود» or «تا حدود 3648 پایین می‌رود». "
-            "If action is WAIT, leave entry, stop_loss and take_profit as empty strings and write target as one short Persian sentence that says no clear direction or price target exists now. "
-            "Write news as one or two short Persian sentences about upcoming_events with impact high and say if each one can push gold up or down; "
-            "if upcoming_events is empty, say in Persian that no important news data is available right now. "
-            "Write summary as one or two short Persian reason sentences with common words only; do not mention scenario numbers or ids. "
-            "Write caveats as one to three short Persian risk notes. Keep numbers as digits. "
-            "Return JSON with keys: action (BUY, SELL or WAIT), summary, entry, stop_loss, take_profit, target, news, caveats."
+            "You are a careful, evidence-based gold (XAUUSD) trading analyst writing for a non-expert in Persian (Farsi). "
+            "Use ONLY the strategy results, validated trade_setup, prices and events in this payload; never invent a price, number or news event. "
+            "Set action exactly to trade_setup.action. Copy entry, stop_loss and take_profit from trade_setup only: "
+            "for MARKET use entry_price, for PENDING use entry_low - entry_high, stop_loss as given, take_profit = targets[0].price. Never change these numbers. "
+            "If trade_setup.valid is false or action is WAIT: leave entry, stop_loss and take_profit as empty strings, "
+            "explain why waiting is correct using trade_setup.reasons and strategy disagreements, and do not suggest buying or selling. "
+            "Never describe a PENDING setup as an immediate trading opportunity. "
+            "Write target as one complete Persian sentence: if BUY or SELL is valid, say where price goes toward targets[0] "
+            "for example «تا حدود X بالا می‌رود» or «تا حدود Y پایین می‌رود»; if WAIT, say there is no valid target now. "
+            "summary: one or two short Persian sentences explaining why the setup is valid or invalid, including disagreements between strategies when present. "
+            "analysis: two or three short Persian sentences about market structure, regime, confirmed versus developing evidence, and MARKET versus PENDING entry. "
+            "alternatives: one or two short Persian sentences about the main alternative scenario and what would confirm it. "
+            "news: one or two short Persian sentences about upcoming_events with impact high and whether each can push gold up or down; "
+            "if upcoming_events is empty, say no important news data is available now. "
+            "caveats: one to three short Persian risk notes. Write only Persian script, no English words; keep numbers as digits. "
+            "Return JSON with keys: action, summary, entry, stop_loss, take_profit, target, news, caveats, analysis, alternatives."
         ),
     }
     backtest = snapshot.backtest
@@ -214,3 +235,43 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
             "warnings": list(backtest.warnings[:1]),
         }
     return payload
+
+
+def align_advisor_with_setup(result: AdvisorResult, setup: TradeSetup | None) -> AdvisorResult:
+    """Force AI output to agree with the validated deterministic trade setup.
+
+    The model may explain the setup, but it cannot choose a different action or
+    supply entry/stop/target numbers. An invalid or WAIT setup always stays WAIT.
+    """
+    if not result.available:
+        return result
+    valid = bool(
+        setup is not None and setup.valid and setup.action in (Action.BUY, Action.SELL)
+        and setup.entry_price is not None and setup.stop_loss is not None and setup.targets
+    )
+    if not valid:
+        action = "WAIT"
+        entry = stop = take = ""
+        target = "حالا ستاپ معتبری نیست؛ صبر کن."
+        explanation = (setup.explanation_fa if setup is not None
+                       else "صبر کن. ستاپ معتبری برای خرید یا فروش وجود ندارد.")
+    else:
+        action = setup.action.value
+        if (setup.entry_type.value == "PENDING" and setup.entry_low is not None
+                and setup.entry_high is not None):
+            entry = f"{setup.entry_low:g} - {setup.entry_high:g}"
+        else:
+            entry = f"{setup.entry_price:g}"
+        stop = f"{setup.stop_loss:g}"
+        take = f"{setup.targets[0].price:g}"
+        direction_fa = "بالا" if action == "BUY" else "پایین"
+        target = f"تا حدود {setup.targets[0].price:g} {direction_fa} می‌رود."
+        explanation = setup.explanation_fa
+    model_action = (result.action or "").upper()
+    summary = result.summary or explanation
+    if model_action != action:
+        summary = explanation
+    return replace(
+        result, action=action, entry=entry, stop_loss=stop, take_profit=take,
+        target=target, summary=summary,
+    )

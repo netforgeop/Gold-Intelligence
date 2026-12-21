@@ -12,6 +12,8 @@ from gold_intelligence.analysis.indicators import calculate_ema
 from gold_intelligence.analysis.multi_timeframe import MultiTimeframeConfig, analyze_multi_timeframe
 from gold_intelligence.analysis.multi_timeframe_models import Availability, MultiTimeframeReport
 from gold_intelligence.analysis.scenarios import MarketScenario, ScenarioConfig, generate_scenarios
+from gold_intelligence.analysis.strategies import StrategyConfig, StrategyEvaluation, evaluate_strategies
+from gold_intelligence.analysis.trade_setup import TradeSetup, TradeSetupConfig, build_trade_setup
 from gold_intelligence.market_data.models import Candle, Timeframe
 
 DEFAULT_BACKTEST_OOS_BARS = 120
@@ -27,6 +29,8 @@ class DashboardAnalysis:
     backtest: BacktestReport | None = None
     backtest_note: str | None = None
     backtest_spread_price_units: float | None = None
+    strategy_evaluation: StrategyEvaluation | None = None
+    trade_setup: TradeSetup | None = None
 
 
 def analyze_dashboard_snapshot(
@@ -38,6 +42,10 @@ def analyze_dashboard_snapshot(
     spread_price_units: float | None = None,
     include_backtest: bool = True,
     max_oos_bars: int = DEFAULT_BACKTEST_OOS_BARS,
+    strategy_config: StrategyConfig | None = None,
+    trade_config: TradeSetupConfig | None = None,
+    bid: float | None = None,
+    ask: float | None = None,
 ) -> DashboardAnalysis:
     """Calculate a point-in-time snapshot. Caller must provide broker candles."""
     cut = as_of or datetime.now(timezone.utc)
@@ -48,8 +56,17 @@ def analyze_dashboard_snapshot(
         candles_by_timeframe.get(decision_tf) or (), decision_tf, report,
         analysis_config,
     )
+    strategy_evaluation = evaluate_strategies(
+        report, candles_by_timeframe, decision_tf, as_of=cut,
+        analysis_config=analysis_config, strategy_config=strategy_config,
+    )
+    trade_setup = build_trade_setup(
+        report, strategy_evaluation, candles_by_timeframe, decision_tf, as_of=cut,
+        symbol=symbol, bid=bid, ask=ask, spread=spread_price_units, config=trade_config,
+    )
     snapshot = DashboardAnalysis(
         report, scenarios, datetime.now(timezone.utc), decision_tf, ema_series,
+        strategy_evaluation=strategy_evaluation, trade_setup=trade_setup,
     )
     if include_backtest:
         backtest, note = run_dashboard_backtest(
