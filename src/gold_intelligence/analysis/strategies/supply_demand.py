@@ -57,6 +57,8 @@ def evaluate(context: StrategyContext) -> StrategyResult:
     if distance > 0:
         supporting.append(f"distance_to_zone={distance:.2f}")
     confidence = max(0.0, min(1.0, round(confidence, 3)))
+    if confidence < context.config.min_confidence:
+        return neutral_result(NAME, CATEGORY, "Supply/demand evidence is below the configured confidence minimum.", item.freshness.value)
     return StrategyResult(
         strategy=NAME, category=CATEGORY, direction=direction, pattern=Pattern.SUPPLY_DEMAND,
         applicable=confidence >= context.config.min_confidence, confidence=confidence,

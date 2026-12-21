@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
+import re
 from typing import Any
 
 from gold_intelligence.analysis.trade_setup import Action, TradeSetup
@@ -237,6 +238,30 @@ def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, 
     return payload
 
 
+_ENGLISH_TERMS = {
+    "bearish": "نزولی", "bullish": "صعودی", "pending": "معلق", "market": "بازار",
+    "buy": "خرید", "sell": "فروش", "short": "فروش", "long": "خرید", "wait": "صبر",
+    "breakout": "شکست", "range": "رِنج", "trend": "روند", "entry": "ورود",
+    "false_breakout": "شکست جعلی", "order_block": "اردر بلاک", "liquidity_sweep": "جمع‌آوری نقدینگی",
+    "fair_value_gap": "گپ قیمتی", "trend_up": "روند صعودی", "trend_down": "روند نزولی",
+    "supply_demand": "عرضه و تقاضا", "mean_reversion": "بازگشت به میانگین",
+    "trend_following": "استراتژی روندی", "fvg": "گپ قیمتی",
+}
+_ENGLISH_PHRASES = {"stop loss": "حد ضرر", "take profit": "حد سود"}
+
+
+def _persianize(text: str) -> str:
+    """Replace common English trading words so AI text stays Persian-only."""
+    if not text:
+        return text
+    for phrase, replacement in _ENGLISH_PHRASES.items():
+        text = re.sub(rf"\b{phrase}\b", replacement, text, flags=re.IGNORECASE)
+    return re.sub(
+        r"\b(" + "|".join(_ENGLISH_TERMS) + r")\b",
+        lambda match: _ENGLISH_TERMS[match.group(1).lower()], text, flags=re.IGNORECASE,
+    )
+
+
 def align_advisor_with_setup(result: AdvisorResult, setup: TradeSetup | None) -> AdvisorResult:
     """Force AI output to agree with the validated deterministic trade setup.
 
@@ -273,5 +298,7 @@ def align_advisor_with_setup(result: AdvisorResult, setup: TradeSetup | None) ->
         summary = explanation
     return replace(
         result, action=action, entry=entry, stop_loss=stop, take_profit=take,
-        target=target, summary=summary,
+        target=_persianize(target), summary=_persianize(summary),
+        analysis=_persianize(result.analysis), alternatives=_persianize(result.alternatives),
+        news=_persianize(result.news), caveats=tuple(_persianize(item) for item in result.caveats),
     )

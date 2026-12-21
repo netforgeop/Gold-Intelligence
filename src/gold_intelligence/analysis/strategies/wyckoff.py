@@ -75,6 +75,8 @@ def evaluate(context: StrategyContext) -> StrategyResult:
             confidence -= 0.1
             contradicting += ("higher_timeframe_bias=OPPOSITE",)
         confidence = max(0.0, min(1.0, round(confidence, 3)))
+        if confidence < config.min_confidence:
+            return neutral_result(NAME, CATEGORY, "Wyckoff evidence is below the configured confidence minimum.", item.freshness.value)
         return StrategyResult(
             strategy=NAME, category=CATEGORY, direction=direction, pattern=pattern,
             applicable=confidence >= config.min_confidence, confidence=confidence,

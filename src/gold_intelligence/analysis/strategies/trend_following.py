@@ -63,6 +63,8 @@ def evaluate(context: StrategyContext) -> StrategyResult:
     else:
         return neutral_result(NAME, CATEGORY, "Structure bias, EMA alignment and price are not in a trend.", item.freshness.value)
     confidence = max(0.0, min(1.0, round(confidence, 3)))
+    if confidence < context.config.min_confidence:
+        return neutral_result(NAME, CATEGORY, "Trend evidence is below the configured confidence minimum.", item.freshness.value)
     return StrategyResult(
         strategy=NAME, category=CATEGORY, direction=direction, pattern=pattern,
         applicable=confidence >= context.config.min_confidence, confidence=confidence,

@@ -58,6 +58,8 @@ def evaluate(context: StrategyContext) -> StrategyResult:
         elif bias_direction is not Direction.NEUTRAL:
             confidence -= 0.05
     confidence = max(0.0, min(1.0, round(confidence, 3)))
+    if confidence < context.config.min_confidence:
+        return neutral_result(NAME, CATEGORY, "Order-flow zone evidence is below the configured confidence minimum.", item.freshness.value)
     return StrategyResult(
         strategy=NAME, category=CATEGORY, direction=direction, pattern=pattern,
         applicable=confidence >= context.config.min_confidence, confidence=confidence,

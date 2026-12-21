@@ -55,6 +55,8 @@ def evaluate(context: StrategyContext) -> StrategyResult:
         confidence -= 0.1
         contradicting += ("higher_timeframe_bias=OPPOSITE",)
     confidence = max(0.0, min(1.0, round(confidence, 3)))
+    if confidence < context.config.min_confidence:
+        return neutral_result(NAME, CATEGORY, "Mean-reversion evidence is below the configured confidence minimum.", item.freshness.value)
     return StrategyResult(
         strategy=NAME, category=CATEGORY, direction=direction, pattern=Pattern.RANGE,
         applicable=confidence >= context.config.min_confidence, confidence=confidence,

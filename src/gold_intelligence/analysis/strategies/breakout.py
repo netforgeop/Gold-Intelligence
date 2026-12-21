@@ -52,6 +52,8 @@ def evaluate(context: StrategyContext) -> StrategyResult:
         supporting_htf = False
         confidence -= 0.1
     confidence = max(0.0, min(1.0, round(confidence, 3)))
+    if confidence < context.config.min_confidence:
+        return neutral_result(NAME, CATEGORY, "Breakout evidence is below the configured confidence minimum.", item.freshness.value)
     if direction is Direction.BULLISH:
         stop = event.level - atr * context.config.atr_buffer
         zone = PriceZone(round(min(event.level, close), 5), round(max(event.level, close - atr * 0.25), 5),
