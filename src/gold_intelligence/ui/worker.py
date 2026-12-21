@@ -131,8 +131,25 @@ class MarketWorker(QObject):
             self.repository.save_candles(history)
             self.candles_ready.emit(history, MarketState.HISTORICAL.value)
             self.status_changed.emit(MarketState.HISTORICAL.value, "Broker history loaded")
+            self._refresh_analysis_history()
         except Exception as exc:
             self.status_changed.emit(MarketState.DISCONNECTED.value, str(exc))
+
+    def _refresh_analysis_history(self) -> None:
+        """Cache fresh broker candles for every analysis timeframe, not only the visible one."""
+        for timeframe in self._analysis_config.timeframes:
+            if timeframe is self.timeframe:
+                continue
+            try:
+                candles = self.provider.get_candles(self.symbol, timeframe, self.history_count)
+                if not candles:
+                    continue
+                self.repository.save_candles([
+                    Candle(c.symbol, c.timeframe, c.timestamp, c.open, c.high, c.low, c.close,
+                           c.tick_volume, c.provider, MarketState.HISTORICAL) for c in candles
+                ])
+            except Exception:
+                continue
 
     def _publish_analysis(self) -> None:
         if self._stopping:
@@ -184,15 +201,18 @@ class MarketWorker(QObject):
         if not timeframe_changed and now - self._enrichment_last < self.enrichment_interval_seconds:
             return
         calculated = datetime.now(timezone.utc)
+        today = calculated.date()
         try:
-            payload = build_technical_snapshot(snapshot)
-            advisor_result = self._advisor.explain(technical_snapshot=payload)
-            today = calculated.date()
             calendar_result = self._calendar.fetch(today, today + timedelta(days=7), now=calculated)
         except Exception as exc:
-            advisor_result = AdvisorResult(False, None, (), f"AI enrichment unavailable: {type(exc).__name__}.")
             calendar_result = CalendarResult(False, (), None, True,
                                              f"News calendar unavailable: {type(exc).__name__}.")
+        try:
+            events = calendar_result.events if calendar_result.available else ()
+            payload = build_technical_snapshot(snapshot, events=events)
+            advisor_result = self._advisor.explain(technical_snapshot=payload)
+        except Exception as exc:
+            advisor_result = AdvisorResult(False, None, (), f"AI enrichment unavailable: {type(exc).__name__}.")
         self._enrichment_key = key
         self._enrichment_last = time.monotonic()
         self.enrichment_ready.emit(EnrichmentUpdate(

@@ -10,6 +10,17 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+ACTIONS = ("BUY", "SELL", "WAIT")
+TEXT_FIELDS = ("entry", "stop_loss", "take_profit", "target", "news")
+SYSTEM_PROMPT = (
+    "You turn the supplied deterministic gold (XAUUSD) technical evidence into one very simple "
+    "Persian (Farsi) suggestion for a user who does not know technical analysis. Use only the prices, "
+    "levels and events in the input; never invent a price, number or news event. Set action exactly "
+    "to the input recommended_action. Write all text only in Persian script with numbers as digits and "
+    "no English words. Return JSON only with keys: action, summary, entry, stop_loss, take_profit, "
+    "target, news, caveats. When action is WAIT, leave entry, stop_loss and take_profit as empty strings."
+)
+
 
 @dataclass(frozen=True, slots=True)
 class AdvisorResult:
@@ -17,6 +28,12 @@ class AdvisorResult:
     summary: str | None
     caveats: tuple[str, ...]
     error: str | None = None
+    action: str | None = None
+    entry: str = ""
+    stop_loss: str = ""
+    take_profit: str = ""
+    target: str = ""
+    news: str = ""
 
 
 class CloudAdvisor:
@@ -48,9 +65,10 @@ class CloudAdvisor:
         payload = {
             "model": self.model,
             "temperature": 0,
+            "max_tokens": 2500,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": "Explain only the supplied deterministic technical evidence. Do not predict prices, provide trading advice, invent facts, or claim certainty. Write the summary and every caveat in Persian (Farsi) using Persian script; keep numbers as digits. Return JSON with exactly a string summary and an array of string caveats."},
+                {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": json.dumps(technical_snapshot, separators=(",", ":"))},
             ],
         }
@@ -68,11 +86,49 @@ class CloudAdvisor:
             content = envelope["choices"][0]["message"]["content"]
             if not isinstance(content, str) or len(content) > 8_000:
                 raise ValueError("invalid or oversized assistant content")
-            parsed = json.loads(content)
-            if set(parsed) != {"summary", "caveats"} or not isinstance(parsed["summary"], str) or not isinstance(parsed["caveats"], list) or not all(isinstance(item, str) for item in parsed["caveats"]):
-                raise ValueError("response does not match the required JSON schema")
-            if not parsed["summary"].strip() or len(parsed["caveats"]) > 20 or any(len(item) > 1000 for item in parsed["caveats"]):
-                raise ValueError("response values exceed validation bounds")
-            return AdvisorResult(True, parsed["summary"], tuple(parsed["caveats"]))
+            return _parse_advisor_content(content)
         except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             return AdvisorResult(False, None, (), f"AI enrichment unavailable: {type(exc).__name__}.")
+
+
+def _parse_advisor_content(content: str) -> AdvisorResult:
+    parsed = json.loads(content)
+    if not isinstance(parsed, dict):
+        raise ValueError("response is not a JSON object")
+    summary = parsed.get("summary")
+    if not isinstance(summary, str):
+        raise ValueError("response does not match the required JSON schema")
+    summary = summary.strip()
+    if not summary or len(summary) > 2_000:
+        raise ValueError("response values exceed validation bounds")
+    raw_caveats = parsed.get("caveats", [])
+    if isinstance(raw_caveats, str):
+        raw_caveats = [raw_caveats]
+    if not isinstance(raw_caveats, list):
+        raise ValueError("response caveats are invalid")
+    caveats = tuple(
+        str(item).strip() for item in raw_caveats
+        if isinstance(item, (str, int, float)) and str(item).strip()
+    )
+    if len(caveats) > 20 or any(len(item) > 1_000 for item in caveats):
+        raise ValueError("response values exceed validation bounds")
+    action = parsed.get("action")
+    action_key = None
+    if isinstance(action, str) and action.strip():
+        token = action.strip().upper().split()[0]
+        if token in ACTIONS:
+            action_key = token
+    fields: dict[str, str] = {}
+    for key in TEXT_FIELDS:
+        value = parsed.get(key, "")
+        if value is None:
+            value = ""
+        elif isinstance(value, (int, float)):
+            value = str(value)
+        elif not isinstance(value, str):
+            value = ""
+        value = value.strip()
+        if len(value) > 400:
+            raise ValueError(f"response field {key} is invalid")
+        fields[key] = value
+    return AdvisorResult(True, summary, caveats, None, action_key, **fields)

@@ -37,9 +37,13 @@ class MarketBridge(QObject):
 class AiPanel(QFrame):
     """Card-style panel for the optional AI commentary with a readable layout."""
 
-    DISCLAIMER = ("این متن توضیح اختیاری سرویس هوش مصنوعی درباره شواهد تحلیل قطعی است؛ "
-                  "پیش‌بینی، جهت یا دستور معامله نیست.")
+    DISCLAIMER = "این متن خلاصه ساده تحلیل تکنیکال است و تضمین سود نیست؛ تصمیم نهایی با خودت است."
     INDEPENDENT = "تحلیل تکنیکال، سناریوها و بک‌تست به هوش مصنوعی وابسته نیست."
+    VERDICTS = {
+        "BUY": ("بخر", "الان برای خرید مناسب است"),
+        "SELL": ("بفروش", "الان برای فروش مناسب است"),
+        "WAIT": ("صبر کن", "الان برای خرید یا فروش مناسب نیست"),
+    }
 
     def __init__(self) -> None:
         super().__init__()
@@ -57,6 +61,39 @@ class AiPanel(QFrame):
         self.meta = QLabel(""); self.meta.setObjectName("aiMeta")
         self.meta.setAlignment(Qt.AlignmentFlag.AlignRight); self.meta.setVisible(False)
         layout.addWidget(self.meta)
+        self.verdict = QLabel(""); self.verdict.setObjectName("aiVerdict")
+        self.verdict.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.verdict.setAlignment(Qt.AlignmentFlag.AlignRight); self.verdict.setVisible(False)
+        layout.addWidget(self.verdict)
+        self.verdict_sub = QLabel(""); self.verdict_sub.setObjectName("aiVerdictSub")
+        self.verdict_sub.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.verdict_sub.setAlignment(Qt.AlignmentFlag.AlignRight); self.verdict_sub.setVisible(False)
+        layout.addWidget(self.verdict_sub)
+        self.levels_box = QWidget(); self.levels_box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        levels_layout = QHBoxLayout(self.levels_box); levels_layout.setContentsMargins(0, 0, 0, 0); levels_layout.setSpacing(6)
+        self._level_values = {}
+        for key, caption in (("entry", "ورود"), ("stop_loss", "حد ضرر"), ("take_profit", "حد سود")):
+            box = QFrame(); box.setObjectName("aiLevelBox")
+            box_layout = QVBoxLayout(box); box_layout.setContentsMargins(8, 6, 8, 6); box_layout.setSpacing(2)
+            caption_label = QLabel(caption); caption_label.setObjectName("aiLevelLabel")
+            caption_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            value_label = QLabel("—"); value_label.setObjectName("aiLevelValue")
+            value_label.setAlignment(Qt.AlignmentFlag.AlignCenter); value_label.setWordWrap(True)
+            box_layout.addWidget(caption_label); box_layout.addWidget(value_label)
+            levels_layout.addWidget(box)
+            self._level_values[key] = value_label
+        self.levels_box.setVisible(False)
+        layout.addWidget(self.levels_box)
+        self.outlook = QLabel(""); self.outlook.setObjectName("aiOutlook")
+        self.outlook.setWordWrap(True); self.outlook.setTextFormat(Qt.TextFormat.PlainText)
+        self.outlook.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.outlook.setAlignment(Qt.AlignmentFlag.AlignRight); self.outlook.setVisible(False)
+        layout.addWidget(self.outlook)
+        self.news = QLabel(""); self.news.setObjectName("aiNews")
+        self.news.setWordWrap(True); self.news.setTextFormat(Qt.TextFormat.PlainText)
+        self.news.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.news.setAlignment(Qt.AlignmentFlag.AlignRight); self.news.setVisible(False)
+        layout.addWidget(self.news)
         self.summary = QLabel("در انتظار تحلیل"); self.summary.setObjectName("aiSummary")
         self.summary.setWordWrap(True); self.summary.setTextFormat(Qt.TextFormat.PlainText)
         self.summary.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -80,8 +117,14 @@ class AiPanel(QFrame):
         self.badge.style().unpolish(self.badge)
         self.badge.style().polish(self.badge)
 
+    def _hide_details(self) -> None:
+        for widget in (self.verdict, self.verdict_sub, self.levels_box, self.outlook, self.news):
+            widget.setVisible(False)
+        self.summary.setVisible(True)
+
     def set_message(self, text: str) -> None:
         self._set_badge("در انتظار", "idle")
+        self._hide_details()
         self.meta.setVisible(False)
         self.summary.setText(text)
         self.caveats.setVisible(False)
@@ -90,6 +133,7 @@ class AiPanel(QFrame):
 
     def set_error(self, message: str, note: str = "") -> None:
         self._set_badge("در دسترس نیست", "error")
+        self._hide_details()
         self.meta.setVisible(False)
         self.summary.setText(message)
         self.caveats.setVisible(False)
@@ -98,17 +142,43 @@ class AiPanel(QFrame):
         self.footer.setVisible(True)
         self._plain = f"{message}\n{footer}"
 
-    def set_commentary(self, summary: str, caveats: tuple[str, ...], meta: str = "") -> None:
+    def set_commentary(self, summary: str, caveats: tuple[str, ...], meta: str = "", *,
+                      action: str | None = None, entry: str = "", stop_loss: str = "",
+                      take_profit: str = "", target: str = "", news: str = "") -> None:
         self._set_badge("آماده", "ok")
         self.meta.setText(meta); self.meta.setVisible(bool(meta))
-        self.summary.setText(summary)
+        self.summary.setVisible(True); self.summary.setText(summary)
+        lines: list[str] = []
+        key = (action or "").upper()
+        verdict, verdict_sub = self.VERDICTS.get(key, ("", ""))
+        self.verdict.setText(verdict); self.verdict.setVisible(bool(verdict))
+        self.verdict.setProperty("action", key)
+        self.verdict.style().unpolish(self.verdict); self.verdict.style().polish(self.verdict)
+        self.verdict_sub.setText(verdict_sub); self.verdict_sub.setVisible(bool(verdict_sub))
+        if verdict:
+            lines.extend([verdict, verdict_sub])
+        levels = (("entry", "ورود", entry), ("stop_loss", "حد ضرر", stop_loss),
+                  ("take_profit", "حد سود", take_profit))
+        self.levels_box.setVisible(any(value for _, _, value in levels))
+        for level_key, caption, value in levels:
+            self._level_values[level_key].setText(value or "—")
+            if value:
+                lines.append(f"{caption}: {value}")
+        self.outlook.setText(f"مقصد قیمت: {target}" if target else "")
+        self.outlook.setVisible(bool(target))
+        if target:
+            lines.append(f"مقصد قیمت: {target}")
+        self.news.setText(f"اخبار مهم: {news}" if news else "")
+        self.news.setVisible(bool(news))
+        if news:
+            lines.append(f"اخبار مهم: {news}")
         caveat_text = ""
         if caveats:
             caveat_text = "نکات احتیاطی:\n" + "\n".join(f"• {item}" for item in caveats)
         self.caveats.setText(caveat_text); self.caveats.setVisible(bool(caveat_text))
         self.footer.setText(self.DISCLAIMER); self.footer.setVisible(True)
         parts = [part for part in (
-            meta, summary, ("نکات احتیاطی: " + " ".join(caveats)) if caveats else "", self.DISCLAIMER,
+            meta, *lines, summary, ("نکات احتیاطی: " + " ".join(caveats)) if caveats else "", self.DISCLAIMER,
         ) if part]
         self._plain = "\n".join(parts)
 
@@ -201,7 +271,7 @@ class TradingDashboard(QMainWindow):
         panel_title = QLabel("MARKET DETAILS"); panel_title.setObjectName("sectionTitle"); panel_layout.addWidget(panel_title)
 
         self.ai_panel = AiPanel()
-        self.ai_panel.setToolTip("تفسیر اختیاری هوش مصنوعی درباره شواهد تحلیل قطعی؛ پیش‌بینی یا توصیه معاملاتی نیست.")
+        self.ai_panel.setToolTip("خلاصه ساده پیشنهاد هوش مصنوعی بر اساس تحلیل قطعی؛ تضمین سود نیست.")
         panel_layout.addWidget(self.ai_panel)
         panel_layout.addWidget(self._divider())
 
@@ -275,7 +345,12 @@ class TradingDashboard(QMainWindow):
             QLabel#aiIcon{color:#e6b957;font-size:16px;font-weight:700} QLabel#aiTitle{color:#f3f6fa;font-size:14px;font-weight:700}
             QLabel#aiBadge{font-size:10px;font-weight:700;padding:3px 8px;border-radius:9px;background:#1a2634;color:#9fb0c4}
             QLabel#aiBadge[state="ok"]{background:#123527;color:#4ad39a} QLabel#aiBadge[state="error"]{background:#3a1c22;color:#ff8792} QLabel#aiBadge[state="idle"]{background:#1a2634;color:#9fb0c4}
-            QLabel#aiMeta{font-size:11px;color:#7f93a8} QLabel#aiSummary{font-size:14px;color:#e9f0f7}
+            QLabel#aiMeta{font-size:11px;color:#7f93a8} QLabel#aiSummary{font-size:13px;color:#cdd9e6}
+            QLabel#aiVerdict{font-size:20px;font-weight:800;color:#e6b957} QLabel#aiVerdict[action="BUY"]{color:#4ad39a} QLabel#aiVerdict[action="SELL"]{color:#ff8792}
+            QLabel#aiVerdictSub{font-size:12px;color:#b9c7d6}
+            QFrame#aiLevelBox{background:#132334;border:1px solid #223b55;border-radius:8px} QLabel#aiLevelLabel{font-size:10px;color:#7f93a8} QLabel#aiLevelValue{font-size:14px;font-weight:700;color:#f0c466}
+            QLabel#aiOutlook{font-size:13px;font-weight:600;color:#e9f0f7}
+            QLabel#aiNews{font-size:12px;color:#d6e1ec;background:#132334;border-radius:8px;padding:8px 10px}
             QLabel#aiCaveats{font-size:12px;color:#d6e1ec;background:#15263a;border-radius:8px;padding:8px 10px}
             QLabel#aiFooter{font-size:11px;color:#7f93a8}
             QLabel#detailValue{font-size:15px;font-weight:600;color:#e3eaf2} QLabel#detailLabel{font-size:10px;color:#78899c;letter-spacing:.8px} QLabel#panelText{font-size:12px;color:#c6d2e0} QLabel#helpText{font-size:11px;line-height:1.4;color:#647487} QFrame#divider{background:#24313e;max-height:1px;min-height:1px}
@@ -402,6 +477,12 @@ class TradingDashboard(QMainWindow):
             self.ai_panel.set_commentary(
                 advisor.summary.strip(), advisor.caveats,
                 f"{update.decision_timeframe.value} · {stamp}",
+                action=getattr(advisor, "action", None),
+                entry=getattr(advisor, "entry", ""),
+                stop_loss=getattr(advisor, "stop_loss", ""),
+                take_profit=getattr(advisor, "take_profit", ""),
+                target=getattr(advisor, "target", ""),
+                news=getattr(advisor, "news", ""),
             )
         else:
             error = advisor.error or "AI service is not configured."

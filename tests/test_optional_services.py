@@ -25,7 +25,11 @@ def test_ai_missing_config_fails_gracefully():
 
 
 def test_ai_validates_provider_json(monkeypatch):
-    content = json.dumps({"summary": "Evidence is mixed.", "caveats": ["Not predictive."]})
+    content = json.dumps({
+        "action": "sell", "summary": "Evidence is mixed.", "entry": "3650", "stop_loss": "3660",
+        "take_profit": "3620", "target": "تا حدود 3620 پایین می‌رود", "news": "خبر مهمی نیست.",
+        "caveats": ["Not predictive."],
+    })
     response = FakeResponse(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
     monkeypatch.setattr("gold_intelligence.services.ai_advisor.urlopen", lambda *args, **kwargs: response)
     advisor = CloudAdvisor(api_key="test", endpoint="https://example.invalid/chat", model="m", minimum_interval_seconds=0)
@@ -33,6 +37,9 @@ def test_ai_validates_provider_json(monkeypatch):
     assert result.available
     assert result.summary == "Evidence is mixed."
     assert result.caveats == ("Not predictive.",)
+    assert result.action == "SELL"
+    assert result.entry == "3650" and result.stop_loss == "3660" and result.take_profit == "3620"
+    assert result.target == "تا حدود 3620 پایین می‌رود" and result.news == "خبر مهمی نیست."
 
 
 def test_ai_rejects_malformed_structured_response(monkeypatch):
@@ -41,6 +48,15 @@ def test_ai_rejects_malformed_structured_response(monkeypatch):
     result = CloudAdvisor(api_key="test", endpoint="https://example.invalid/chat", model="m", minimum_interval_seconds=0).explain(technical_snapshot={})
     assert not result.available
     assert "unavailable" in result.error
+
+
+def test_ai_ignores_unknown_action_and_coerces_numbers(monkeypatch):
+    content = json.dumps({"action": "HOLD", "summary": "x", "entry": 3650, "caveats": "one note"})
+    response = FakeResponse(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+    monkeypatch.setattr("gold_intelligence.services.ai_advisor.urlopen", lambda *args, **kwargs: response)
+    result = CloudAdvisor(api_key="test", endpoint="https://example.invalid/chat", model="m", minimum_interval_seconds=0).explain(technical_snapshot={})
+    assert result.available and result.action is None
+    assert result.entry == "3650" and result.caveats == ("one note",)
 
 
 def test_news_missing_key_is_explicit():

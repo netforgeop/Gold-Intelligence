@@ -23,8 +23,36 @@ def _number(value: float | None, digits: int = 5) -> float | None:
     return round(value, digits) if value is not None else None
 
 
-def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
-    """Build a bounded, read-only technical payload for explanatory AI text.
+def _event_payload(event: Any) -> dict[str, Any]:
+    return {
+        "event": event.event,
+        "currency": event.currency,
+        "impact": event.impact,
+        "time_utc": event.event_time_utc.isoformat(),
+        "actual": event.actual,
+        "forecast": event.forecast,
+        "previous": event.previous,
+    }
+
+
+_SCENARIO_PRIORITY = {"TRIGGERED": 2, "WATCHLIST": 1, "UNAVAILABLE": 0}
+
+
+def _primary_scenario(scenarios: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Pick the strongest deterministic scenario that has entry, stop and target prices."""
+    usable = [item for item in scenarios
+              if item["kind"] in ("BULLISH", "BEARISH") and item["entry"] and item["stop"] and item["targets"]]
+    if not usable:
+        return None
+    return max(usable, key=lambda item: (
+        _SCENARIO_PRIORITY.get(item["status"], 0),
+        item["supporting_evidence"] - item["conflicting_evidence"],
+        item["risk_reward"] or 0.0,
+    ))
+
+
+def build_technical_snapshot(snapshot: Any, *, events: Any = None) -> dict[str, Any]:
+    """Build a bounded, read-only technical payload for the simple AI summary.
 
     The payload contains deterministic analysis fields only (never credentials,
     account data or raw candle history). It must stay below the 50 KB adapter
@@ -32,8 +60,12 @@ def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
     """
     report = snapshot.report
     summary = report.summary
+    decision_item = next(
+        (item for item in report.timeframes if item.timeframe is snapshot.decision_timeframe), None,
+    )
     timeframes = []
     for item in report.timeframes:
+        is_decision = item.timeframe is snapshot.decision_timeframe
         entry: dict[str, Any] = {
             "timeframe": item.timeframe.value,
             "availability": item.availability.value,
@@ -58,36 +90,37 @@ def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
                 "bias": structure.bias.value,
                 "confirmed_swings": len(structure.confirmed_swings),
                 "swing_counts": counts,
-                "potential_unconfirmed_swings": len(structure.potential_swings),
                 "confirmed_breaks": len(structure.breaks),
-                "recent_breaks": [
+            }
+            if is_decision:
+                entry["structure"]["recent_breaks"] = [
                     {
                         "kind": event.kind.value,
                         "direction": event.direction.value,
                         "level": _number(event.level),
                         "confirmed_at": event.confirmed_at.isoformat(),
                     }
-                    for event in structure.breaks[-3:]
-                ],
-            }
+                    for event in structure.breaks[-2:]
+                ]
         levels = item.levels
         if levels is not None:
+            nearest = 3 if is_decision else 2
             entry["levels"] = {
                 "supports": len(levels.supports),
                 "resistances": len(levels.resistances),
                 "nearest_supports": [
                     {"price": _number(level.price), "touches": level.touch_count,
                      "strength": _number(level.strength_score, 1)}
-                    for level in levels.supports[:3]
+                    for level in levels.supports[:nearest]
                 ],
                 "nearest_resistances": [
                     {"price": _number(level.price), "touches": level.touch_count,
                      "strength": _number(level.strength_score, 1)}
-                    for level in levels.resistances[:3]
+                    for level in levels.resistances[:nearest]
                 ],
             }
         zones = item.zones
-        if zones is not None:
+        if zones is not None and is_decision:
             entry["zones"] = {
                 "confirmed": len(zones.confirmed_zones),
                 "developing_unconfirmed": len(zones.developing_zones),
@@ -126,15 +159,18 @@ def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
             "stop": None if stop_ref is None else [_number(stop_ref.low), _number(stop_ref.high)],
             "targets": [[_number(ref.low), _number(ref.high)] for ref in scenario.target_references],
             "risk_reward": _number(scenario.risk_reward, 3),
-            "supporting_evidence_ids": list(scenario.supporting_evidence_ids[:8]),
-            "conflicting_evidence_ids": list(scenario.conflicting_evidence_ids[:8]),
-            "failure_reasons": list(scenario.failure_reasons[:5]),
-            "rationale": scenario.rationale,
+            "supporting_evidence": len(scenario.supporting_evidence_ids),
+            "conflicting_evidence": len(scenario.conflicting_evidence_ids),
+            "failure_reasons": list(scenario.failure_reasons[:2]),
         })
+    primary = _primary_scenario(scenarios)
+    recommended_action = ("BUY" if primary["kind"] == "BULLISH" else "SELL") if primary else "WAIT"
     payload: dict[str, Any] = {
         "symbol": report.symbol,
         "decision_timeframe": snapshot.decision_timeframe.value,
         "as_of_utc": report.as_of.isoformat(),
+        "current_price": _number(decision_item.latest_close) if decision_item is not None else None,
+        "upcoming_events": [_event_payload(event) for event in tuple(events or ())[:8]],
         "summary": {
             "state": summary.state.value,
             "direction": summary.direction.value,
@@ -147,12 +183,22 @@ def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
         },
         "timeframes": timeframes,
         "scenarios": scenarios,
+        "primary_scenario": primary,
+        "recommended_action": recommended_action,
         "backtest": None,
         "instructions": (
-            "Explain only this deterministic technical evidence for the selected timeframe. "
-            "Do not predict prices, provide trading advice, invent facts, or claim certainty. "
-            "Write the summary and every caveat in Persian (Farsi) using Persian script; keep numbers as digits. "
-            "Return JSON with exactly a string summary and an array of string caveats."
+            "Give one very simple suggestion in Persian (Farsi) with Persian script only and no English words, "
+            "for a user who does not know technical analysis. "
+            "Use only prices, levels, scenario numbers and events in this payload; never invent a price, number or news event. "
+            "Set action exactly to recommended_action. "
+            "If action is BUY or SELL, take entry, stop_loss and take_profit from primary_scenario entry, stop and first target; "
+            "write target as one complete Persian sentence that contains either «بالا می‌رود» or «پایین می‌رود» and the first target price, for example «تا حدود 3660 بالا می‌رود» or «تا حدود 3648 پایین می‌رود». "
+            "If action is WAIT, leave entry, stop_loss and take_profit as empty strings and write target as one short Persian sentence that says no clear direction or price target exists now. "
+            "Write news as one or two short Persian sentences about upcoming_events with impact high and say if each one can push gold up or down; "
+            "if upcoming_events is empty, say in Persian that no important news data is available right now. "
+            "Write summary as one or two short Persian reason sentences with common words only; do not mention scenario numbers or ids. "
+            "Write caveats as one to three short Persian risk notes. Keep numbers as digits. "
+            "Return JSON with keys: action (BUY, SELL or WAIT), summary, entry, stop_loss, take_profit, target, news, caveats."
         ),
     }
     backtest = snapshot.backtest
@@ -160,20 +206,11 @@ def build_technical_snapshot(snapshot: Any) -> dict[str, Any]:
         metrics = backtest.overall
         payload["backtest"] = {
             "decision_timeframe": backtest.evaluation_timeframes[0].value if backtest.evaluation_timeframes else None,
-            "out_of_sample_start": backtest.out_of_sample_start.isoformat(),
             "hypothetical": True,
-            "signals_evaluated": backtest.signals_evaluated,
             "trades": metrics.total_trades,
-            "wins": metrics.wins,
-            "losses": metrics.losses,
             "win_rate": _number(metrics.win_rate, 4),
             "profit_factor": _number(metrics.profit_factor, 3),
-            "expectancy_price_units": _number(metrics.expectancy_price_units, 4),
-            "maximum_drawdown_price_units": _number(metrics.maximum_drawdown_price_units, 4),
-            "gross_pnl_price_units": _number(metrics.gross_pnl_price_units, 4),
-            "net_pnl_price_units": _number(metrics.net_pnl_price_units, 4),
             "average_r_multiple": _number(metrics.average_r_multiple, 4),
-            "warnings": list(backtest.warnings[:3]),
-            "assumptions": list(backtest.assumptions[:2]),
+            "warnings": list(backtest.warnings[:1]),
         }
     return payload

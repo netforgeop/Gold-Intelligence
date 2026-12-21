@@ -47,7 +47,18 @@ def test_build_technical_snapshot_is_bounded_and_contains_deterministic_evidence
     assert size <= 50_000
     text = json.dumps(payload)
     assert "API_KEY" not in text and "password" not in text.lower()
-    assert "Do not predict prices" in payload["instructions"]
+    assert "never invent" in payload["instructions"]
+    assert "recommended_action" in payload["instructions"]
+    assert payload["recommended_action"] in {"BUY", "SELL", "WAIT"}
+    assert "primary_scenario" in payload
+    assert payload["current_price"] is not None
+    event = EconomicEvent("US CPI", "USD", "high", as_of, None, "2.9", "2.8",
+                          "Finnhub economic calendar", as_of)
+    with_events = build_technical_snapshot(snapshot, events=(event,))
+    assert with_events["upcoming_events"] == [{
+        "event": "US CPI", "currency": "USD", "impact": "high",
+        "time_utc": as_of.isoformat(), "actual": None, "forecast": "2.9", "previous": "2.8",
+    }]
 
 
 try:
@@ -124,6 +135,7 @@ def test_worker_enrichment_is_cached_per_timeframe_and_emits_results(qt_app):
     update = updates[0]
     assert update.decision_timeframe is Timeframe.M15
     assert update.advisor.available and "mixed" in update.advisor.summary.lower()
+    assert advisor.calls[0]["upcoming_events"][0]["event"] == "US CPI"
     assert update.calendar.available and update.calendar.events[0].event == "US CPI"
     assert advisor.calls[0]["decision_timeframe"] == "M15"
     # Switching timeframe refreshes immediately even inside the interval.
@@ -164,7 +176,27 @@ def test_dashboard_displays_ai_and_calendar_or_explicit_unconfigured_messages(qt
         ))
         assert "Evidence is mixed and balanced." in window.ai_panel.text()
         assert "نکات احتیاطی: Not predictive." in window.ai_panel.text()
-        assert "پیش‌بینی، جهت یا دستور معامله نیست" in window.ai_panel.text()
+        assert "تضمین سود نیست" in window.ai_panel.text()
+
+        window._on_enrichment(EnrichmentUpdate(
+            "XAUUSD", Timeframe.M15, now,
+            AdvisorResult(True, "شواهد رو به بالا است.", ("ریسک بازار هست.",), None, "BUY",
+                          "3650 - 3652", "3645", "3662", "تا حدود 3662 بالا می‌رود",
+                          "خبر مهمی در پیش نیست."),
+            CalendarResult(True, (event,), now, False),
+        ))
+        card = window.ai_panel.text()
+        assert "بخر" in card and "الان برای خرید مناسب است" in card
+        assert "ورود: 3650 - 3652" in card and "حد ضرر: 3645" in card and "حد سود: 3662" in card
+        assert "مقصد قیمت: تا حدود 3662 بالا می‌رود" in card
+        assert "اخبار مهم: خبر مهمی در پیش نیست." in card
+        assert not window.ai_panel.verdict.isHidden()
+        window._on_enrichment(EnrichmentUpdate(
+            "XAUUSD", Timeframe.M15, now,
+            AdvisorResult(True, "Evidence is mixed and balanced.", ("Not predictive.",)),
+            CalendarResult(True, (event,), now, False),
+        ))
+        assert window.ai_panel.verdict.isHidden()
         assert "US CPI" in window.calendar_panel.text()
         assert "USD" in window.calendar_panel.text() and "high" in window.calendar_panel.text()
         assert "Source: Finnhub economic calendar" in window.calendar_panel.text()
