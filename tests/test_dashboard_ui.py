@@ -309,51 +309,83 @@ def test_chart_price_lines_ema_and_markers_update(chart_window):
     assert json.loads(eval_js(chart_window.chart, "JSON.stringify({count: structureMarkers.length})"))["count"] == 0
 
 
-def test_gold_map_zones_draw_and_clear_on_chart(chart_window):
-    rows = [
-        {"low": 3938.0, "high": 3940.0, "kind": "both", "label": "S/R 3938-3940"},
-        {"low": 3844.0, "high": 3848.0, "kind": "support", "label": "S 3844-3848"},
-        {"low": 3888.0, "high": 3888.0, "kind": "resistance", "label": "R 3888-3888"},
+def test_gold_map_zones_draw_as_translucent_boxes_and_clear_on_chart(chart_window):
+    candles = [
+        {"timestamp": "2026-01-01T00:00:00+00:00", "open": 2000.0, "high": 2005.0, "low": 1995.0, "close": 2004.0},
+        {"timestamp": "2026-01-01T00:15:00+00:00", "open": 2004.0, "high": 2008.0, "low": 2001.0, "close": 2006.0},
     ]
-    eval_js(chart_window.chart, f"window.setUserZones({json.dumps(rows)});")
+    eval_js(chart_window.chart, f"window.setCandles({json.dumps(candles)}, 'DELAYED');")
+    rows = [
+        {"low": 2001.0, "high": 2003.0, "kind": "both", "label": "S/R 2001-2003"},
+        {"low": 1998.0, "high": 1999.0, "kind": "support", "label": "S 1998-1999"},
+        {"low": 2004.0, "high": 2004.0, "kind": "resistance", "label": "R 2004-2004"},
+    ]
+    eval_js(chart_window.chart, f"window.setUserZones({json.dumps(rows)}, 0.5);")
     raw = eval_js(chart_window.chart, """JSON.stringify({
-        count: userZoneLines.length,
-        prices: userZoneLines.map(l => l.options().price),
-        colors: userZoneLines.map(l => l.options().color),
-        titles: userZoneLines.map(l => l.options().title),
-        styles: userZoneLines.map(l => l.options().lineStyle)
+        count: userZones.length,
+        kinds: userZones.map(z => z.kind),
+        labels: userZones.map(z => z.label),
+        opacity: userZoneOpacity,
+        attached: !!userZonePrimitive
     })""")
     data = json.loads(raw)
-    assert data["count"] == 5  # both and support zones draw two boundary lines; single price draws one
-    assert data["prices"] == [3940.0, 3938.0, 3848.0, 3844.0, 3888.0]
-    assert data["colors"] == ["#ff5c6c", "#3b9eff", "#3b9eff", "#3b9eff", "#ff5c6c"]
-    assert data["titles"] == ["S/R 3938-3940", "", "S 3844-3848", "", "R 3888-3888"]
-    assert len(set(data["styles"])) == 1
+    assert data["count"] == 3
+    assert data["kinds"] == ["both", "support", "resistance"]
+    assert data["labels"] == ["S/R 2001-2003", "S 1998-1999", "R 2004-2004"]
+    assert data["opacity"] == 0.5
+    assert data["attached"] is True
+
+    # The primitive paints filled rectangles at the zone price range with the requested alpha.
+    raw = eval_js(chart_window.chart, """(function(){
+        const rects=[];
+        const ctx={fillStyle:'',strokeStyle:'',lineWidth:0,font:'',textAlign:'',textBaseline:'',
+            save(){},restore(){},
+            fillRect(x,y,w,h){rects.push(['fill',Math.round(y*100)/100,Math.round(h*100)/100,this.fillStyle,Math.round(w)]);},
+            strokeRect(){},fillText(t){rects.push(['text',t]);}};
+        const target={useMediaCoordinateSpace:function(cb){return cb({context:ctx,mediaSize:{width:400,height:300}});}};
+        if(userZonePrimitive)userZonePrimitive.paneViews()[0].renderer().draw(target);
+        return JSON.stringify(rects);
+    })()""")
+    rects = json.loads(raw)
+    fills = [r for r in rects if r[0] == "fill"]
+    texts = [r[1] for r in rects if r[0] == "text"]
+    # both zone -> two half boxes (blue lower, red upper), support -> one blue, resistance -> one red
+    assert len(fills) == 4
+    assert fills[0][3] == "rgba(59,158,255,0.5)"
+    assert fills[1][3] == "rgba(255,92,108,0.5)"
+    assert fills[2][3] == "rgba(59,158,255,0.5)"
+    assert fills[3][3] == "rgba(255,92,108,0.5)"
+    assert all(rect[2] > 0 and rect[4] == 400 for rect in fills)
+    assert texts == ["S/R 2001-2003", "S 1998-1999", "R 2004-2004"]
 
     # Analysis overlays refresh on every snapshot and must not remove user zones.
     eval_js(chart_window.chart, "window.setAnalysisLevels([]);")
-    assert json.loads(eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})"))["count"] == 5
+    raw = eval_js(chart_window.chart, "JSON.stringify({count: userZones.length, attached: !!userZonePrimitive})")
+    assert json.loads(raw) == {"count": 3, "attached": True}
 
     text = "3940 - 3938 🔵🔴\n3848 - 3844 🔵\n"
-    assert chart_window._set_gold_map_text(text) == 2
+    assert chart_window._set_gold_map_text(text, opacity=0.3) == 2
     deadline = time.monotonic() + 5.0
-    count = 0
+    state = {}
     while time.monotonic() < deadline:
-        raw = eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})", 1000)
+        raw = eval_js(chart_window.chart, "JSON.stringify({count: userZones.length, opacity: userZoneOpacity})", 1000)
         if raw:
-            count = json.loads(raw)["count"]
-            if count == 4:
+            state = json.loads(raw)
+            if state["count"] == 2:
                 break
         time.sleep(0.03)
-    assert count == 4
+    assert state == {"count": 2, "opacity": 0.3}
     chart_window._clear_gold_map()
     deadline = time.monotonic() + 5.0
+    count = -1
     while time.monotonic() < deadline:
-        raw = eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})", 1000)
-        if raw and json.loads(raw)["count"] == 0:
-            break
+        raw = eval_js(chart_window.chart, "JSON.stringify({count: userZones.length})", 1000)
+        if raw:
+            count = json.loads(raw)["count"]
+            if count == 0:
+                break
         time.sleep(0.03)
-    assert json.loads(eval_js(chart_window.chart, "JSON.stringify({count: userZoneLines.length})"))["count"] == 0
+    assert count == 0
 
 
 def test_all_analysis_sections_show_source_values(qt_app, tmp_path):

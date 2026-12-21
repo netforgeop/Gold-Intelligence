@@ -12,7 +12,7 @@ html,body,#chart{height:100%;width:100%;margin:0;background:#0b1118;color:#8c9aa
 <div id="chart"></div>
 <div class="attribution">Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></div>
 <script>
-let chart, series, bridge, analysisLines=[], userZoneLines=[], emaSeries={}, markersPlugin=null, structureMarkers=[], candleTimes=new Set();
+let chart, series, bridge, analysisLines=[], userZones=[], userZonePrimitive=null, userZoneOpacity=0.4, emaSeries={}, markersPlugin=null, structureMarkers=[], candleTimes=new Set();
 const EMA_COLORS={EMA20:'#f0c466',EMA50:'#58a6ff',EMA100:'#b78bfa',EMA200:'#ff9f43'};
 const LINE_STYLE=(LightweightCharts && LightweightCharts.LineStyle) ? LightweightCharts.LineStyle : {Solid:0,Dotted:1,Dashed:2,LargeDashed:3,SparseDotted:4};
 
@@ -88,25 +88,74 @@ window.setAnalysisLevels=function(rows){
    analysisLines.push(series.createPriceLine({price:item.price,color:style.color,lineWidth:style.lineWidth,lineStyle:style.lineStyle,axisLabelVisible:labelled,title:String(item.title||'')}));
  }
 }
-window.setUserZones=function(rows){
+const ZONE_RGB={support:'59,158,255',resistance:'255,92,108',neutral:'230,185,87'};
+class UserZonePrimitive{
+ constructor(zones,opacity){this._zones=zones;this._opacity=opacity;this._series=null;this._requestUpdate=null;}
+ attached(param){this._series=param.series;this._requestUpdate=param.requestUpdate||null;}
+ detached(){this._series=null;this._requestUpdate=null;}
+ updateAllViews(){if(this._requestUpdate)this._requestUpdate();}
+ paneViews(){const self=this;return [{zOrder:()=>'bottom',renderer:()=>({draw(target){self._draw(target);}})}];}
+ _draw(target){
+  if(!this._series)return;
+  const self=this;
+  target.useMediaCoordinateSpace(scope=>{
+    const ctx=scope.context, width=scope.mediaSize.width;
+    ctx.save();
+    for(const zone of self._zones){
+      const yHigh=self._series.priceToCoordinate(zone.high);
+      const yLow=self._series.priceToCoordinate(zone.low);
+      if(yHigh===null||yLow===null||!Number.isFinite(yHigh)||!Number.isFinite(yLow))continue;
+      let segments;
+      if(zone.kind==='both'&&zone.high>zone.low){
+        const mid=(zone.low+zone.high)/2;
+        segments=[{low:zone.low,high:mid,rgb:ZONE_RGB.support},{low:mid,high:zone.high,rgb:ZONE_RGB.resistance}];
+      }else{
+        segments=[{low:zone.low,high:zone.high,rgb:ZONE_RGB[zone.kind]||ZONE_RGB.neutral}];
+      }
+      for(const seg of segments){
+        const topRaw=self._series.priceToCoordinate(seg.high), bottomRaw=self._series.priceToCoordinate(seg.low);
+        if(topRaw===null||bottomRaw===null)continue;
+        let top=Math.min(topRaw,bottomRaw), bottom=Math.max(topRaw,bottomRaw);
+        if(bottom-top<3){const mid=(top+bottom)/2;top=mid-1.5;bottom=mid+1.5;}
+        ctx.fillStyle='rgba('+seg.rgb+','+self._opacity+')';
+        ctx.fillRect(0,top,width,bottom-top);
+        ctx.strokeStyle='rgba('+seg.rgb+',0.9)';
+        ctx.lineWidth=1;
+        ctx.strokeRect(0.5,top+0.5,width-1,Math.max(1,bottom-top-1));
+      }
+      if(zone.label){
+        const topY=Math.min(yHigh,yLow);
+        const inside=Math.abs(yLow-yHigh)>=16;
+        ctx.font='11px Arial';
+        ctx.textAlign='left';
+        ctx.textBaseline='alphabetic';
+        ctx.fillStyle=inside?'rgba(240,247,255,0.92)':'rgba(201,214,228,0.9)';
+        ctx.fillText(zone.label,8,inside?topY+13:topY-3);
+      }
+    }
+    ctx.restore();
+  });
+ }
+}
+window.setUserZones=function(rows,opacity){
  if(!series)return;
- for(const line of userZoneLines)series.removePriceLine(line);
- userZoneLines=[];
+ if(userZonePrimitive&&series.detachPrimitive)series.detachPrimitive(userZonePrimitive);
+ userZonePrimitive=null;
+ userZones=[];
+ const parsed=Number(opacity);
+ userZoneOpacity=(Number.isFinite(parsed)&&parsed>0&&parsed<=1)?parsed:0.4;
  if(!Array.isArray(rows))return;
  for(const item of rows){
    if(!item)continue;
    const rawLow=Number(item.low), rawHigh=Number(item.high);
    if(!Number.isFinite(rawLow)||!Number.isFinite(rawHigh))continue;
-   const kind=String(item.kind||'neutral');
-   const label=String(item.label||'');
-   const low=Math.min(rawLow,rawHigh), high=Math.max(rawLow,rawHigh);
-   let lowColor='#3b9eff', highColor='#3b9eff';
-   if(kind==='resistance'){lowColor='#ff5c6c';highColor='#ff5c6c';}
-   else if(kind==='both'){lowColor='#3b9eff';highColor='#ff5c6c';}
-   else if(kind==='neutral'){lowColor='#e6b957';highColor='#e6b957';}
-   userZoneLines.push(series.createPriceLine({price:high,color:highColor,lineWidth:1,lineStyle:LINE_STYLE.Dashed,axisLabelVisible:false,title:label}));
-   if(high>low)userZoneLines.push(series.createPriceLine({price:low,color:lowColor,lineWidth:1,lineStyle:LINE_STYLE.Dashed,axisLabelVisible:false,title:''}));
+   const rawKind=String(item.kind||'neutral');
+   const kind=(rawKind==='support'||rawKind==='resistance'||rawKind==='both')?rawKind:'neutral';
+   userZones.push({low:Math.min(rawLow,rawHigh),high:Math.max(rawLow,rawHigh),kind:kind,label:String(item.label||'')});
  }
+ if(!userZones.length)return;
+ userZonePrimitive=new UserZonePrimitive(userZones,userZoneOpacity);
+ series.attachPrimitive(userZonePrimitive);
 }
 window.setStructureMarkers=function(rows){
  if(!series)return;

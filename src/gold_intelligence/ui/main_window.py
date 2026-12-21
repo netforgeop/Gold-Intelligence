@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
 from PySide6.QtWebChannel import QWebChannel
@@ -34,6 +34,88 @@ class MarketBridge(QObject):
             self.timeframeRequested.emit(timeframe)
 
 
+class AiPanel(QFrame):
+    """Card-style panel for the optional AI commentary with a readable layout."""
+
+    DISCLAIMER = ("این متن توضیح اختیاری سرویس هوش مصنوعی درباره شواهد تحلیل قطعی است؛ "
+                  "پیش‌بینی، جهت یا دستور معامله نیست.")
+    INDEPENDENT = "تحلیل تکنیکال، سناریوها و بک‌تست به هوش مصنوعی وابسته نیست."
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("aiCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+        header = QHBoxLayout(); header.setSpacing(8)
+        icon = QLabel("✦"); icon.setObjectName("aiIcon")
+        title = QLabel("تحلیل هوش مصنوعی"); title.setObjectName("aiTitle")
+        self.badge = QLabel("در انتظار"); self.badge.setObjectName("aiBadge")
+        self.badge.setProperty("state", "idle")
+        header.addWidget(icon); header.addWidget(title); header.addStretch(1); header.addWidget(self.badge)
+        layout.addLayout(header)
+        self.meta = QLabel(""); self.meta.setObjectName("aiMeta")
+        self.meta.setAlignment(Qt.AlignmentFlag.AlignRight); self.meta.setVisible(False)
+        layout.addWidget(self.meta)
+        self.summary = QLabel("در انتظار تحلیل"); self.summary.setObjectName("aiSummary")
+        self.summary.setWordWrap(True); self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.summary.setAlignment(Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self.summary)
+        self.caveats = QLabel(""); self.caveats.setObjectName("aiCaveats")
+        self.caveats.setWordWrap(True); self.caveats.setTextFormat(Qt.TextFormat.PlainText)
+        self.caveats.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.caveats.setAlignment(Qt.AlignmentFlag.AlignRight); self.caveats.setVisible(False)
+        layout.addWidget(self.caveats)
+        self.footer = QLabel(""); self.footer.setObjectName("aiFooter")
+        self.footer.setWordWrap(True); self.footer.setTextFormat(Qt.TextFormat.PlainText)
+        self.footer.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.footer.setAlignment(Qt.AlignmentFlag.AlignRight); self.footer.setVisible(False)
+        layout.addWidget(self.footer)
+        self._plain = "در انتظار تحلیل"
+
+    def _set_badge(self, text: str, state: str) -> None:
+        self.badge.setText(text)
+        self.badge.setProperty("state", state)
+        self.badge.style().unpolish(self.badge)
+        self.badge.style().polish(self.badge)
+
+    def set_message(self, text: str) -> None:
+        self._set_badge("در انتظار", "idle")
+        self.meta.setVisible(False)
+        self.summary.setText(text)
+        self.caveats.setVisible(False)
+        self.footer.setVisible(False)
+        self._plain = text
+
+    def set_error(self, message: str, note: str = "") -> None:
+        self._set_badge("در دسترس نیست", "error")
+        self.meta.setVisible(False)
+        self.summary.setText(message)
+        self.caveats.setVisible(False)
+        footer = note or self.INDEPENDENT
+        self.footer.setText(footer)
+        self.footer.setVisible(True)
+        self._plain = f"{message}\n{footer}"
+
+    def set_commentary(self, summary: str, caveats: tuple[str, ...], meta: str = "") -> None:
+        self._set_badge("آماده", "ok")
+        self.meta.setText(meta); self.meta.setVisible(bool(meta))
+        self.summary.setText(summary)
+        caveat_text = ""
+        if caveats:
+            caveat_text = "نکات احتیاطی:\n" + "\n".join(f"• {item}" for item in caveats)
+        self.caveats.setText(caveat_text); self.caveats.setVisible(bool(caveat_text))
+        self.footer.setText(self.DISCLAIMER); self.footer.setVisible(True)
+        parts = [part for part in (
+            meta, summary, ("نکات احتیاطی: " + " ".join(caveats)) if caveats else "", self.DISCLAIMER,
+        ) if part]
+        self._plain = "\n".join(parts)
+
+    def text(self) -> str:
+        return self._plain
+
+
 class TradingDashboard(QMainWindow):
     def __init__(self, provider=None, repository=None, *, advisor=None, calendar=None,
                  enrichment_interval_seconds: float = 300.0) -> None:
@@ -50,6 +132,7 @@ class TradingDashboard(QMainWindow):
         self.current_timeframe = Timeframe.M1
         self._gold_zones = []
         self._gold_map_text = ""
+        self._gold_zone_opacity = 0.4
         self.feed_state = MarketState.DISCONNECTED.value
         self._build_ui()
         self._setup_worker()
@@ -87,7 +170,7 @@ class TradingDashboard(QMainWindow):
             b.clicked.connect(lambda checked=False, value=tf.value: self._choose_timeframe(value))
             controls.addWidget(b); self.tf_buttons[tf] = b
         self.gold_map_button = QPushButton("نقشه گنج"); self.gold_map_button.setObjectName("goldMap")
-        self.gold_map_button.setToolTip("ورود سطوح حمایت و مقاومت از متن یا فایل TXT و رسم روی چارت")
+        self.gold_map_button.setToolTip("ورود سطوح حمایت و مقاومت از متن یا فایل TXT و رسم باکس‌های شفاف روی چارت")
         self.gold_map_button.clicked.connect(self._open_gold_map_dialog)
         controls.addSpacing(10); controls.addWidget(self.gold_map_button)
         controls.addStretch()
@@ -117,9 +200,9 @@ class TradingDashboard(QMainWindow):
 
         panel_title = QLabel("MARKET DETAILS"); panel_title.setObjectName("sectionTitle"); panel_layout.addWidget(panel_title)
 
-        self._section(panel_layout, "تفسیر هوش مصنوعی · اختیاری")
-        self.ai_panel = self._panel_label(panel_layout, "در انتظار تحلیل", "panelText")
-        self.ai_panel.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.ai_panel = AiPanel()
+        self.ai_panel.setToolTip("تفسیر اختیاری هوش مصنوعی درباره شواهد تحلیل قطعی؛ پیش‌بینی یا توصیه معاملاتی نیست.")
+        panel_layout.addWidget(self.ai_panel)
         panel_layout.addWidget(self._divider())
 
         self.market_state = self._detail(panel_layout, "DATA STATE", "DISCONNECTED")
@@ -188,6 +271,13 @@ class TradingDashboard(QMainWindow):
             QScrollArea#rightPanelScroll{background:#101821;border:0;border-left:1px solid #1d2935}
             QScrollArea#rightPanelScroll > QWidget > QWidget{background:#101821}
             QFrame#rightPanel{background:#101821}
+            QFrame#aiCard{background:#0f1c2b;border:1px solid #223b55;border-left:3px solid #e6b957;border-radius:10px}
+            QLabel#aiIcon{color:#e6b957;font-size:16px;font-weight:700} QLabel#aiTitle{color:#f3f6fa;font-size:14px;font-weight:700}
+            QLabel#aiBadge{font-size:10px;font-weight:700;padding:3px 8px;border-radius:9px;background:#1a2634;color:#9fb0c4}
+            QLabel#aiBadge[state="ok"]{background:#123527;color:#4ad39a} QLabel#aiBadge[state="error"]{background:#3a1c22;color:#ff8792} QLabel#aiBadge[state="idle"]{background:#1a2634;color:#9fb0c4}
+            QLabel#aiMeta{font-size:11px;color:#7f93a8} QLabel#aiSummary{font-size:14px;color:#e9f0f7}
+            QLabel#aiCaveats{font-size:12px;color:#d6e1ec;background:#15263a;border-radius:8px;padding:8px 10px}
+            QLabel#aiFooter{font-size:11px;color:#7f93a8}
             QLabel#detailValue{font-size:15px;font-weight:600;color:#e3eaf2} QLabel#detailLabel{font-size:10px;color:#78899c;letter-spacing:.8px} QLabel#panelText{font-size:12px;color:#c6d2e0} QLabel#helpText{font-size:11px;line-height:1.4;color:#647487} QFrame#divider{background:#24313e;max-height:1px;min-height:1px}
             QScrollBar:vertical{background:#101821;width:10px;margin:0} QScrollBar::handle:vertical{background:#2a3a4d;border-radius:5px;min-height:28px} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0} QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:#101821}
             QFrame#statusBar{background:#0e151e;border-top:1px solid #1d2935} QLabel#statusText{font-size:11px;color:#a2afbd}
@@ -247,7 +337,7 @@ class TradingDashboard(QMainWindow):
         for key, button in self.tf_buttons.items(): button.setChecked(key is tf)
         self._update_chart_status()
         self._clear_chart_overlays()
-        self.ai_panel.setText("در انتظار تحلیل تایم‌فریم انتخاب‌شده")
+        self.ai_panel.set_message("در انتظار تحلیل تایم‌فریم انتخاب‌شده")
         self.calendar_panel.setText("Waiting for calendar update")
         self._invoke_worker_timeframe(value)
 
@@ -285,7 +375,7 @@ class TradingDashboard(QMainWindow):
         self.analysis_explanation.setText("No timeframe data is fabricated or substituted.")
         self.scenario_summary.setText("Scenarios unavailable.\n\nAnalytical scenarios only; not a recommendation or trade instruction.")
         self.scenario_evidence.setText(message)
-        self.ai_panel.setText("تفسیر هوش مصنوعی هنگام در دسترس نبودن تحلیل نمایش داده نمی‌شود.")
+        self.ai_panel.set_message("تفسیر هوش مصنوعی هنگام در دسترس نبودن تحلیل نمایش داده نمی‌شود.")
         self.calendar_panel.setText("Economic calendar unavailable while analysis is unavailable.")
         for label in (self.indicator_panel, self.structure_panel, self.levels_panel,
                       self.zones_panel, self.backtest_panel):
@@ -295,35 +385,31 @@ class TradingDashboard(QMainWindow):
     def _on_enrichment(self, update) -> None:
         try:
             if not isinstance(update, EnrichmentUpdate):
-                self.ai_panel.setText("تفسیر هوش مصنوعی در دسترس نیست: به‌روزرسانی نامعتبر.")
+                self.ai_panel.set_error("تفسیر هوش مصنوعی در دسترس نیست: به‌روزرسانی نامعتبر.")
                 self.calendar_panel.setText("Economic calendar unavailable: invalid enrichment update.")
                 return
             if update.decision_timeframe is not self.current_timeframe:
                 return
             self._apply_enrichment(update)
         except Exception as exc:
-            self.ai_panel.setText(f"تفسیر هوش مصنوعی در دسترس نیست: {exc}")
+            self.ai_panel.set_error(f"تفسیر هوش مصنوعی در دسترس نیست: {exc}")
             self.calendar_panel.setText(f"Economic calendar unavailable: {exc}")
 
     def _apply_enrichment(self, update: EnrichmentUpdate) -> None:
         advisor = update.advisor
         stamp = update.calculated_at.strftime("%Y-%m-%d %H:%M UTC")
         if advisor.available and advisor.summary:
-            lines = [
-                f"تفسیر هوش مصنوعی · {update.decision_timeframe.value} · {stamp}",
-                advisor.summary.strip(),
-            ]
-            if advisor.caveats:
-                lines.append("نکات احتیاطی: " + " ".join(advisor.caveats))
-            lines.append("این متن توضیح اختیاری سرویس هوش مصنوعی درباره شواهد تحلیل قطعی است؛ پیش‌بینی، جهت یا دستور معامله نیست.")
-            self.ai_panel.setText("\n".join(lines))
+            self.ai_panel.set_commentary(
+                advisor.summary.strip(), advisor.caveats,
+                f"{update.decision_timeframe.value} · {stamp}",
+            )
         else:
             error = advisor.error or "AI service is not configured."
             hint = (" Configure GOLD_AI_API_KEY, GOLD_AI_ENDPOINT and GOLD_AI_MODEL in .env or the environment."
                     if "not configured" in error.lower() else "")
-            self.ai_panel.setText(
-                f"تفسیر هوش مصنوعی در دسترس نیست: {error}{hint}\n"
-                "تحلیل تکنیکال، سناریوها و بک‌تست به هوش مصنوعی وابسته نیست."
+            self.ai_panel.set_error(
+                f"تفسیر هوش مصنوعی در دسترس نیست: {error}{hint}",
+                self.ai_panel.INDEPENDENT,
             )
         calendar = update.calendar
         if calendar.available:
@@ -371,6 +457,16 @@ class TradingDashboard(QMainWindow):
         )
         help_label.setWordWrap(True)
         layout.addWidget(help_label)
+        opacity_row = QHBoxLayout()
+        opacity_label = QLabel("شفافیت باکس‌ها:")
+        opacity_combo = QComboBox()
+        for text, value in (("۳۰٪", 0.30), ("۴۰٪", 0.40), ("۵۰٪", 0.50)):
+            opacity_combo.addItem(text, value)
+        current_index = opacity_combo.findData(self._gold_zone_opacity)
+        if current_index >= 0:
+            opacity_combo.setCurrentIndex(current_index)
+        opacity_row.addWidget(opacity_label); opacity_row.addWidget(opacity_combo); opacity_row.addStretch()
+        layout.addLayout(opacity_row)
         editor = QPlainTextEdit()
         editor.setPlaceholderText("3940 - 3938 🔵🔴")
         editor.setPlainText(self._gold_map_text)
@@ -398,7 +494,8 @@ class TradingDashboard(QMainWindow):
                     QMessageBox.warning(dialog, "نقشه گنج", f"فایل خوانده نشد: {exc}")
 
         def draw() -> None:
-            count = self._set_gold_map_text(editor.toPlainText())
+            chosen = opacity_combo.currentData()
+            count = self._set_gold_map_text(editor.toPlainText(), opacity=float(chosen) if chosen else None)
             if count:
                 dialog.accept()
             else:
@@ -415,10 +512,12 @@ class TradingDashboard(QMainWindow):
         close_button.clicked.connect(dialog.reject)
         dialog.exec()
 
-    def _set_gold_map_text(self, text: str) -> int:
+    def _set_gold_map_text(self, text: str, *, opacity: float | None = None) -> int:
         zones = parse_gold_map(text)
         if not zones:
             return 0
+        if opacity is not None and 0 < opacity <= 1:
+            self._gold_zone_opacity = opacity
         self._gold_zones = zones
         self._gold_map_text = text
         self._apply_gold_zones()
@@ -431,7 +530,7 @@ class TradingDashboard(QMainWindow):
 
     def _apply_gold_zones(self) -> None:
         payload = gold_zone_payload(self._gold_zones)
-        self._run_chart_js(f"window.setUserZones({json.dumps(payload)});")
+        self._run_chart_js(f"window.setUserZones({json.dumps(payload)}, {self._gold_zone_opacity});")
 
     def _on_analysis(self, snapshot: DashboardAnalysis) -> None:
         try:
