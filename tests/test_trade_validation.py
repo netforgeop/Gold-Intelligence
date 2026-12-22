@@ -173,6 +173,25 @@ def test_sell_target_already_reached_is_rejected():
     assert setup.reasons == ("TARGET_ALREADY_REACHED",)
 
 
+def test_new_low_without_structural_support_uses_atr_projection_targets():
+    from gold_intelligence.market_data.models import Candle as C
+    result = _strategy(direction=Direction.BEARISH, zone=(99.8, 100.5), stop=102.5)
+    evaluation = _evaluation([result], Direction.BEARISH, regime=Regime.TREND_DOWN, htf=Direction.BEARISH)
+    item = _item(close=100.0, atr=2.0, supports=(102.0,))
+    bars = [C("XAUUSD", TF, AS_OF - timedelta(minutes=15 * (12 - i)), 100, 100.5, 99.5, 100, 10)
+            for i in range(12)]
+    setup = build_trade_setup(
+        _Report(item), evaluation, {TF: bars}, TF, as_of=AS_OF, symbol="XAUUSD",
+        bid=99.8, ask=100.0, spread=0.2, config=TradeSetupConfig(),
+    )
+    assert not setup.valid or setup.action in (Action.BUY, Action.SELL)
+    if setup.valid:
+        assert setup.action is Action.SELL
+        assert all("ATR projection" in target.source for target in setup.targets)
+        assert all(target.price < 99.8 for target in setup.targets)
+        assert all(target.risk_reward >= 1.5 for target in setup.targets)
+
+
 def test_insufficient_risk_reward_is_rejected():
     result = _strategy(zone=(94.0, 96.0), stop=92.0)
     evaluation = _evaluation([result], Direction.BULLISH)

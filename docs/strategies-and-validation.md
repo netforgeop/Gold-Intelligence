@@ -49,10 +49,17 @@ Pipeline for the selected decision timeframe:
   risk and reward. RR = (target distance − round-trip cost) / (stop distance + cost).
 - Targets come from opposing confirmed resistances/supports, supply/demand zones and
   confirmed swing highs/lows. Up to three targets; each must pass minimum distance
-  after costs and minimum risk/reward. No target is invented.
-- Any structural target already passed by current price rejects the setup
-  (`TARGET_ALREADY_REACHED`) — this removes the old defect of SELL signals whose
-  take-profit was already behind the market.
+  after costs and minimum risk/reward. No target is invented: when price is making new
+  highs/lows and every confirmed opposing level is already behind current price,
+  deterministic volatility-projection targets (`1.25`, `2`, `3`, `4` × ATR from entry,
+  labelled "ATR projection") are used only if at least `min_projection_bars` closed
+  candles exist and the price lies beyond current executable price. Passed structural
+  targets are skipped; when none remain and projection is not possible the setup is
+  rejected with `TARGET_ALREADY_REACHED`.
+- A SELL target can never be above current bid and a BUY target can never be below
+  current ask, so the old defect of a SELL whose take-profit was already behind the
+  market is impossible. Structural targets already passed by current price are skipped
+  and the setup is rejected with `TARGET_ALREADY_REACHED` when no valid target remains.
 - Defaults: `min_risk_reward=1.5`, `min_stop_atr=0.7`, `max_stop_atr=3.0`,
   `market_entry_atr=0.35`, `max_pending_distance_atr=2.5`, `max_setup_age_bars=5`.
   All fields are configurable in `TradeSetupConfig`; thresholds should be tested with

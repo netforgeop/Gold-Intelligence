@@ -77,6 +77,8 @@ class TradeSetupConfig:
     max_targets: int = 3
     htf_conflict_blocks: bool = True
     htf_min_block_weight: float = 0.4
+    projection_atr_multiples: tuple[float, ...] = (1.25, 2.0, 3.0, 4.0)
+    min_projection_bars: int = 10
 
     def __post_init__(self) -> None:
         for value in (self.min_risk_reward, self.min_stop_atr, self.max_stop_atr, self.max_targets):
@@ -92,6 +94,10 @@ class TradeSetupConfig:
                 raise ValueError("cost and distance settings must be finite and non-negative")
         if self.max_setup_age_bars < 1 or not 1 <= self.max_targets <= 3:
             raise ValueError("expiry bars and target count must be in range")
+        if (not self.projection_atr_multiples
+                or any(not math.isfinite(value) or value <= 0 for value in self.projection_atr_multiples)
+                or self.min_projection_bars < 2):
+            raise ValueError("projection targets need positive ATR multiples and enough bars")
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,11 +296,24 @@ def build_trade_setup(
     candidates = _target_candidates(direction, entry_price, item)
     if not candidates:
         return wait("NO_TARGET")
-    for price, _source in candidates:
-        if direction is Direction.BULLISH and mid >= price:
-            return wait("TARGET_ALREADY_REACHED")
-        if direction is Direction.BEARISH and mid <= price:
-            return wait("TARGET_ALREADY_REACHED")
+    clean: list[tuple[float, str]] = []
+    passed_exists = False
+    for price, source in candidates:
+        if (direction is Direction.BULLISH and mid >= price) or (
+                direction is Direction.BEARISH and mid <= price):
+            passed_exists = True
+            continue
+        clean.append((price, source))
+    if not clean:
+        closed = tuple(
+            candle for candle in stream
+            if isinstance(candle, Candle)
+            and candle.timestamp + timedelta(seconds=decision_timeframe.seconds) <= cutoff
+        )
+        clean = _projection_targets(direction, entry_price, executable, atr, closed, cfg)
+        if not clean:
+            return wait("TARGET_ALREADY_REACHED" if passed_exists else "NO_TARGET")
+    candidates = clean
     qualified: list[tuple[float, str, float]] = []
     any_distance_ok = False
     for price, source in candidates:
@@ -418,6 +437,25 @@ def _resolve_stop(direction: Direction, entry_price: float, supported: Sequence[
     if distance > cfg.max_stop_atr * atr:
         return None, "STOP_TOO_WIDE"
     return raw, ""
+
+
+def _projection_targets(direction: Direction, entry_price: float, executable: float, atr: float,
+                        closed: Sequence[Candle], cfg: TradeSetupConfig) -> list[tuple[float, str]]:
+    """Volatility-projection targets for trends making new highs/lows with no opposing level ahead."""
+    if len(closed) < cfg.min_projection_bars:
+        return []
+    targets: list[tuple[float, str]] = []
+    for multiple in cfg.projection_atr_multiples:
+        if direction is Direction.BULLISH:
+            price = entry_price + multiple * atr
+            if price <= executable:
+                continue
+        else:
+            price = entry_price - multiple * atr
+            if price <= 0 or price >= executable:
+                continue
+        targets.append((round(price, 5), f"ATR projection {multiple:g}xATR"))
+    return targets
 
 
 def _target_candidates(direction: Direction, entry_price: float, item: Any) -> list[tuple[float, str]]:
